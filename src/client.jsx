@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { history, membership, restriction, Problem, canEdit, endingLabel } from './history.js'
+import {
+  history,
+  membership,
+  restriction,
+  goalNotice,
+  Problem,
+  canEdit,
+  endingLabel,
+} from './history.js'
 import { archiveSource, branch, verify } from './actions.js'
 import css from './style.css'
 import { createLibrary, checkpointPoints } from './library.js'
@@ -33,7 +41,12 @@ const messages = {
   origin: '此记录不属于用户或目标回合，不能作为分支点。',
   foreign: '不能从其他参与者的输入回溯。',
   blocked: '此轮已阻塞，仅可查看。',
-  goal: '目标正在运行、已阻塞或在选定回合后发生变化。此位置只读。',
+  goal: '当前会话仍有目标，暂不能从首轮新建空白草稿。',
+  goalActive: '原会话的目标仍在进行中，请先核对目标状态。',
+  goalBlocked: '原会话当前目标已阻塞，此位置只读。',
+  goalCut: '所选位置的目标当时仍在进行或已阻塞，请选择目标已完成或无目标的回合。',
+  goalPaused: '此位置跨越了暂停目标的变更，无法原样保留暂停状态。',
+  goalUnknown: '无法识别目标状态，请刷新时间线后核对。',
   changed: '会话或工作区已经变化。请刷新时间线后重新核对。',
   uncertain: '没有拿到可靠回执。请先在侧栏核对是否已创建，勿直接重复操作。',
   archive: '未确认原会话归档，请查看侧栏。不会强制停止活动。',
@@ -375,6 +388,7 @@ function Browser({ s, id }) {
                       ['工作区', group?.title || group?.path || '未分组'],
                       ['分支点', `#${point.end}`],
                       ['当前目标', phases[log.phase] || '未知'],
+                      ['分支点目标', phases[point.phase] || '未知'],
                       ['后续历史', `${later} 轮 · 留在原会话`],
                       ['之后的工具调用', `${log.tools - point.toolsThrough} 次`],
                       ['未结作业 / 团队任务', `${log.jobs} / ${log.tasks}`],
@@ -389,6 +403,9 @@ function Browser({ s, id }) {
                   <p className="tm-dim">
                     只分支对话。文件、远程操作和其他任务不会回滚。不会自动重发消息。
                   </p>
+                  {!hold && goalNotice(log, point) && (
+                    <p className="tm-note">{goalNotice(log, point)}</p>
+                  )}
                   {hold && (
                     <p className="tm-note" role="status">
                       {messages[hold]}

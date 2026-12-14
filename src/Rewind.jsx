@@ -10,7 +10,7 @@ import React, {
 import { createPortal } from 'react-dom'
 import { preview, fillDraft, userKey } from './rewind.js'
 import { branch, startEmpty, verify } from './actions.js'
-import { membership, endingLabel, supportedEnd } from './history.js'
+import { membership, endingLabel, supportedEnd, goalNotice } from './history.js'
 import css from './rewind.css'
 
 function Icon({ kind = 'clock', size = 16 }) {
@@ -273,6 +273,7 @@ function Prompt({ s, id, side, anchor, close }) {
                     : later
                       ? `后续 ${later} 轮只留在原会话。`
                       : '新分支从当前回合末尾开始。'}
+                {goalNotice(plan.source.log, plan.source.point)}
                 {draft && later > 1 ? `本轮及之后共 ${later} 轮仍在原会话。` : ''}
               </p>
             </div>

@@ -72,8 +72,8 @@ for (const [type, data, want] of [
   ['team/task', { task: { id: 't', status: 'in_progress' } }, 'busy'],
   ['approval/asked', { id: 'a' }, 'busy'],
   ['turn/start', { turn: 4 }, 'busy'],
-  ['goal/change', { goal: { phase: 'blocked' } }, 'goal'],
-  ['goal/change', { goal: { phase: 'paused' } }, 'goal'],
+  ['goal/change', { goal: { phase: 'blocked' } }, 'goalBlocked'],
+  ['goal/change', { goal: { phase: 'paused' } }, 'goalPaused'],
 ])
   test(`protect ${type} ${data.goal?.phase ?? ''}`, () => {
     const f = sample()
@@ -182,4 +182,23 @@ test('new job on child prevents archive', async () => {
   journal.b.push({ type: 'job/registered', seq: 6, data: { owner: 'b', jobId: 'job' } })
   await assert.rejects(archiveSource(s, source, receipt, signal), /changed/)
   assert.equal(calls.length, 1)
+})
+
+for (const past of ['none', 'complete', 'paused', 'active', 'blocked', 'unknown']) {
+  test(`historical goal ${past} with subsequent changes`, () => {
+    for (const now of ['none', 'complete', 'paused', 'active', 'blocked', 'unknown']) {
+      const f = sample()
+      f.journal.a[2] = { type: 'goal/change', seq: 2, data: { goal: { phase: past } } }
+      f.add('goal/change', { goal: { phase: now } })
+      const log = timeline(f.journal.a)
+      const allowed = ['none', 'complete'].includes(past) && ['none', 'complete'].includes(now)
+      assert.equal(restriction(log, log.turns[0]) === null, allowed, `${past} -> ${now}`)
+    }
+  })
+}
+test('a changed goal after preview prevents a stale fork, even when settled', async () => {
+  const { s, source, signal, add, calls } = sample()
+  add('goal/change', { operation: 'clear' })
+  await assert.rejects(branch(s, source, signal), /changed/)
+  assert.equal(calls.length, 0)
 })

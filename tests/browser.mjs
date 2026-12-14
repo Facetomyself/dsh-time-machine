@@ -216,8 +216,33 @@ sys.stdout.buffer.write(b.getvalue())`,
       expectedUploads.push([name, sha])
     }
   }
+  const historical = process.env.TM_HISTORY === '1'
+  function change(id, operation, revision, time) {
+    const common = { kind: 'goal/change', version: 1, operation }
+    return original.append(
+      'goal/change',
+      operation === 'clear'
+        ? { ...common, cleared: { id, revision }, clearedAt: time }
+        : {
+            ...common,
+            roundsStarted: 0,
+            createdAt: time - revision + 1,
+            updatedAt: time,
+            goal: {
+              id,
+              revision,
+              phase: operation === 'create' ? 'active' : 'complete',
+              objective: 'Check sample notes',
+              maxGoalRounds: 5,
+            },
+          },
+    )
+  }
   const events = [
     title,
+    ...(historical
+      ? [change('demo-a', 'create', 1, 100), change('demo-a', 'complete', 2, 101)]
+      : []),
     ...appendTurn(
       original,
       host.llm,
@@ -237,6 +262,13 @@ sys.stdout.buffer.write(b.getvalue())`,
         ]
       : []),
     ...appendTurn(original, host.llm, 2, scenario, secondFile ? attachments : []),
+    ...(historical
+      ? [
+          change('demo-b', 'create', 1, 200),
+          change('demo-b', 'complete', 2, 201),
+          change('demo-b', 'clear', 3, 202),
+        ]
+      : []),
     ...(firstFile
       ? [
           original.append('goal/change', {
@@ -287,7 +319,65 @@ sys.stdout.buffer.write(b.getvalue())`,
   assert.equal(audit.ok, true)
   assert.equal(audit.turns, 2)
   browser = await chromium.launch({ executablePath: exe, headless: true, chromiumSandbox: true })
-  if (firstFile || secondFile) {
+  if (historical) {
+    await open(true)
+    for (const side of ['user', 'assistant']) {
+      const label = side === 'user' ? 'Question 2' : 'Answer 2'
+      await page.getByText(label, { exact: true }).first().hover()
+      await page.locator(`[data-tmr=${side}]`).nth(1).click()
+      const modal = page.locator('.tmr-dialog[open]')
+      await modal.getByText(/分支保留当时已完成的目标/).waitFor()
+      await modal
+        .getByRole('button', { name: side === 'user' ? '回溯并编辑' : '回溯并继续' })
+        .click()
+      await page.locator('button.tmr-back').first().waitFor()
+      if (side === 'user')
+        await page.waitForFunction(() =>
+          [...document.querySelectorAll('[contenteditable=true],textarea')].some(
+            (e) => (e.value || e.innerText || '').trim() === 'Question 2',
+          ),
+        )
+      await page.getByText('时光机', { exact: true }).first().click()
+      await page.locator('.tm-view nav button').first().waitFor()
+      assert.equal(await page.locator('.tm-view nav button').count(), side === 'user' ? 1 : 2)
+      await page.locator('.tm-view').getByText('分支点目标', { exact: true }).waitFor()
+      await page.locator('button.tmr-back').first().click()
+      if (!(await page.locator('[data-tmr=user]').first().isVisible()))
+        await page.getByText('对话', { exact: true }).first().click()
+      await page.locator('[data-tmr=user]').nth(1).waitFor()
+    }
+    await browser.close()
+    browser = null
+    await stop()
+    await withStore(host, root, async (db) => {
+      const cuts = []
+      for (const { header } of await db.list()) {
+        const h = await db.open(header.id, 'read')
+        try {
+          const rows = (await h.read()).events
+          if (header.id === source) {
+            assert.deepEqual(rows.slice(0, events.length), events)
+            continue
+          }
+          if (!header.isSeeded) continue
+          const n = h.inheritedEventCount
+          assert.deepEqual(rows.slice(0, n), events.slice(0, n))
+          assert.equal(rows[n - 1].type, 'turn/end')
+          assert.deepEqual(
+            rows.filter((e) => e.type === 'goal/change').map((e) => e.data.goal?.phase),
+            ['active', 'complete'],
+          )
+          cuts.push(rows.filter((e) => e.type === 'turn/end').length)
+        } finally {
+          await h.close()
+        }
+      }
+      assert.deepEqual(cuts.sort(), [1, 2])
+    })
+    console.log(
+      'PASS: historical goal complete, later goal cleared, both rewind paths and cold prefixes',
+    )
+  } else if (firstFile || secondFile) {
     await open(true)
     const modal = page.locator('.tmr-dialog[open]')
     const uploads = [],

@@ -2,7 +2,7 @@
 
 [DeepSeek Harness Web](https://github.com/deepseek-ai/deepseek-harness) 的时间线、版本树、跨会话书签、归档管理与本地文件检查点。**创建对话分支不修改原会话，不重发消息，不回滚工程文件。**
 
-[下载 1.2.0](https://github.com/Facetomyself/dsh-time-machine/releases/tag/v1.2.0) · [文件快照](docs/files.md) · [会话备份与离线诊断](docs/audit.md) · [变更记录](CHANGELOG.md)
+[下载 1.2.1](https://github.com/Facetomyself/dsh-time-machine/releases/tag/v1.2.1) · [文件快照](docs/files.md) · [会话备份与离线诊断](docs/audit.md) · [变更记录](CHANGELOG.md)
 
 ## 直接在对话中回溯
 
@@ -37,15 +37,15 @@ DSH 0.2.2-rc.1 的用户消息操作栏没有独立列表接口，插件从官�
 
 ```sh
 # 在干净目录下载，SHA256SUMS 与安装包须来自同一版本。
-base=https://github.com/Facetomyself/dsh-time-machine/releases/download/v1.2.0
-curl -fLO "$base/dsh-time-machine-1.2.0.tgz"
+base=https://github.com/Facetomyself/dsh-time-machine/releases/download/v1.2.1
+curl -fLO "$base/dsh-time-machine-1.2.1.tgz"
 curl -fLO "$base/SHA256SUMS"
-sha256sum -c SHA256SUMS && dsh plugin --profile web add "file:$PWD/dsh-time-machine-1.2.0.tgz"
+sha256sum -c SHA256SUMS && dsh plugin --profile web add "file:$PWD/dsh-time-machine-1.2.1.tgz"
 ```
 
 安装前请备份配置档，并确认没有需要保护的运行任务。保留本地安装包路径；在维护窗口由服务管理者重新加载对应配置档，不要重复启动共享生产数据根的实例。升级旧版使用相同包名。卸载：`dsh plugin --profile web remove dsh-time-machine`。普通会话与原生分支不会随插件卸载而删除。需要回退插件版本时，重新安装先前核验的发行包，不要覆盖会话目录。
 
-文件操作是**可选的本地功能**。要在终端使用短命令，在相同安装包目录运行 `npm install --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund ./dsh-time-machine-1.2.0.tgz`，使用 `$HOME/.local/node_modules/.bin/` 下的命令或将该目录加入 PATH。仅装 Web 插件不代表 CLI 在当前终端的 PATH 中。源码使用者也可直接通过 `node` 执行 `bin/` 下的相应脚本。
+文件操作是**可选的本地功能**。要在终端使用短命令，在相同安装包目录运行 `npm install --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund ./dsh-time-machine-1.2.1.tgz`，使用 `$HOME/.local/node_modules/.bin/` 下的命令或将该目录加入 PATH。仅装 Web 插件不代表 CLI 在当前终端的 PATH 中。源码使用者也可直接通过 `node` 执行 `bin/` 下的相应脚本。
 
 ## 五个视图
 
@@ -93,7 +93,7 @@ dsh-time-watch --interval 30 --max 20 --session demo_1 --turn 7 -- src/main.js n
 
 ## 限制与隐私
 
-- 浏览器仅在 DSH 自有服务的权限范围内操作。分支要求有明确的结束记录，允许完成、已停止、出错和中断。目标自动回合可在安全边界保留历史，不生成用户草稿。未知结束原因、分支合成收尾与阻塞回合只读。运行中、未结作业/团队任务/审批、排队输入、未分组、迁移、目标处于进行中或阻塞、切点之后还有目标变更等情况从严限制。成员计数是历史信息，并非实时团队存活探测。
+- 浏览器仅在 DSH 自有服务的权限范围内操作。分支要求有明确的结束记录，允许完成、已停止、出错和中断。目标自动回合可在安全边界保留历史，不生成用户草稿。未知结束原因、分支合成收尾与阻塞回合只读。运行中、未结作业/团队任务/审批、排队输入、未分组、迁移、当前或切点目标进行中、阻塞或未知时限制回溯。原会话与切点的目标均为「已完成」或「无」时，可跨越后续目标变更。分支保留切点当时的目标，之后的变更只留在原会话。暂停状态只允许未跨越目标变更的切点。成员计数是历史信息，并非实时团队存活探测。
 - 会话历史读取固定游标，最多 128 页、每页 48 条消息、累计 100000 个事件。超限时停止，不截断后宣称完整。无跨窗口原子锁，避免同时操作同一会话。文件回滚不撤销远端、数据库和其他外部副作用。
 - 版本关联、书签备注和文件快照 ID 只放在本浏览器该站点的 localStorage。不要在备注中写敏感内容；同一浏览器来源内的其他使用者可能访问这些数据。清除网站数据会丢失本地索引，不删除宿主上的会话和终端快照。网页不保存聊天正文、工具参数或差异全文到该索引，不增设文件写入 HTTP 接口。
 
@@ -106,12 +106,13 @@ npm ci --ignore-scripts
 npm test
 npm run test:host
 npm pack
-CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.0.tgz" npm run test:browser
-TM_FIRST_FILE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.0.tgz" npm run test:browser
-TM_SECOND_FILE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.0.tgz" npm run test:browser
-TM_FIRST_FILE=1 TM_TEXT_ONLY=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.0.tgz" npm run test:browser
-TM_STOPPED=auto CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.0.tgz" npm run test:browser
-TM_INLINE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.0.tgz" npm run test:browser
+CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.1.tgz" npm run test:browser
+TM_FIRST_FILE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.1.tgz" npm run test:browser
+TM_SECOND_FILE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.1.tgz" npm run test:browser
+TM_FIRST_FILE=1 TM_TEXT_ONLY=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.1.tgz" npm run test:browser
+TM_STOPPED=auto CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.1.tgz" npm run test:browser
+TM_HISTORY=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.1.tgz" npm run test:browser
+TM_INLINE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.2.1.tgz" npm run test:browser
 ```
 
 测试仅使用合成记录。附件集成测试用 Python 3 标准库生成示例 ZIP。宿主测试使用已安装的 DSH，或设置 `DSH_ROOT` 为安装包目录。Web 测试需要 `dsh` 命令和支持沙箱的 Chromium；临时 HOME、DSH_HOME、配置档和工作区彼此独立。测试实例只听回环随机端口，关闭后以同一测试根重启检查。设置 `TM_PACKAGE` 会从本地发行包离线安装而不是链接开发目录。安装范围变化前重新验收。提交问题请使用最小合成样本，不要附上真实日志或登录信息。

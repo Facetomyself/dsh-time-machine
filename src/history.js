@@ -290,11 +290,18 @@ export function restriction(log, point) {
   if (!supportedEnd(point.reason)) return 'ending'
   if (!point.human && !point.automatic) return 'origin'
   if (point.jobs || point.tasks || point.approvals || point.pending) return 'pending'
-  if (
-    log.goalSeq > point.end ||
-    !['none', 'complete', 'paused'].includes(log.phase) ||
-    point.phase !== log.phase
-  )
-    return 'goal'
+  // Later changes stay in the source. Only settled endpoints may differ.
+  if (log.phase === 'active') return 'goalActive'
+  if (log.phase === 'blocked') return 'goalBlocked'
+  if (point.phase === 'active' || point.phase === 'blocked') return 'goalCut'
+  if (point.phase === 'paused' || log.phase === 'paused')
+    return point.phase === log.phase && log.goalSeq <= point.end ? null : 'goalPaused'
+  if (!settled(log.phase) || !settled(point.phase)) return 'goalUnknown'
   return null
+}
+
+const settled = (phase) => phase === 'complete' || phase === 'none'
+export function goalNotice(log, point) {
+  if (!point || log.goalSeq <= point.end || !settled(log.phase) || !settled(point.phase)) return ''
+  return `${point.phase === 'complete' ? '分支保留当时已完成的目标' : '分支在此处没有目标'}。之后的目标变更只留在原会话。`
 }
