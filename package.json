@@ -1,6 +1,6 @@
 {
   "name": "dsh-time-machine",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "A non-destructive session timeline and verified conversation branches for DeepSeek Harness Web",
   "license": "MIT",
   "repository": {
@@ -20,7 +20,10 @@
     "cordis.patch.yml",
     "lib/client.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "bin/*.mjs",
+    "docs/*.md",
+    "CHANGELOG.md"
   ],
   "dsh": {
     "manifestVersion": 1,
@@ -55,5 +58,10 @@
     "esbuild": "0.25.12",
     "playwright-core": "1.56.1",
     "prettier": "3.6.2"
+  },
+  "bin": {
+    "dsh-time-snapshot": "bin/snapshots.mjs",
+    "dsh-time-watch": "bin/watch.mjs",
+    "dsh-time-audit": "bin/audit.mjs"
   }
 }

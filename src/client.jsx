@@ -2,6 +2,11 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { history, membership, restriction, Problem } from './history.js'
 import { archiveSource, branch, verify } from './actions.js'
 import css from './style.css'
+import { createLibrary, checkpointPoints } from './library.js'
+import { Center, Bookmark } from './Center.jsx'
+import { Versions } from './Versions.jsx'
+import { Draft } from './Draft.jsx'
+import { Files } from './Files.jsx'
 
 export const inject = [
   'slots',
@@ -57,11 +62,15 @@ function useStore(store) {
   )
 }
 function Browser({ s, id }) {
-  useStore(s.sessions.list)
-  useStore(s.workspaces.list)
+  const list = useStore(s.sessions.list),
+    groups = useStore(s.workspaces.list)
+  const library = useSyncExternalStore(s.library.subscribe, s.library.getSnapshot)
+  const [tab, change] = useState('时间线')
+  const [notice, notify] = useState('')
+  const [jump, setJump] = useState(() => s.jumps.get(id))
   const { group, row, issue } = membership(s, id)
-  const parent = s.parents.get(id)
-  const parentAvailable = parent && !membership(s, parent).issue
+  const parent = library.links.find((l) => l.child === id)?.parent
+  const parentAvailable = parent && list.ids.includes(parent) && !membership(s, parent).issue
   const [log, setLog] = useState(null),
     [selected, select] = useState(null),
     [query, search] = useState('')
@@ -88,7 +97,18 @@ function Browser({ s, id }) {
       .then((data) => {
         if (!stop.signal.aborted) {
           setLog(data)
-          select(data.turns.at(-1)?.end)
+          const target =
+            jump &&
+            data.turns.find(
+              (t) => t.end === jump.end && t.turn === jump.turn && t.time === jump.time,
+            )
+          if (jump && !target) notify('历史与书签不匹配，未跳转。')
+          if (jump) {
+            s.jumps.delete(id)
+            setJump(null)
+          }
+          select((target ?? data.turns.at(-1))?.end)
+          if (target) setCount(Math.max(50, data.turns.length - data.turns.indexOf(target)))
         }
       })
       .catch((e) => {
@@ -121,13 +141,14 @@ function Browser({ s, id }) {
       if (action === 'branch') {
         const result = await branch(s, source, signal)
         if (result.verified) {
-          if (s.parents.size >= 100) s.parents.delete(s.parents.keys().next().value)
-          s.parents.set(result.child, id)
+          if (!s.library.link(id, result.child, point))
+            notify('分支已创建，但浏览器未能保存版本关系。')
         }
         setReceipt({ ...result, source })
       } else if (action === 'verify') {
         const result = await verify(s, receipt.source, receipt.child, signal)
-        if (result.verified) s.parents.set(result.child, id)
+        if (result.verified && !s.library.link(id, result.child, receipt.source.point))
+          notify('版本关系未保存。')
         setReceipt({ ...result, source: receipt.source })
       } else if (action === 'archive') {
         await archiveSource(s, receipt.source, receipt, signal)
@@ -143,6 +164,33 @@ function Browser({ s, id }) {
     }
   }
   const later = log && point ? log.turns.filter((x) => x.end > point.end).length : 0
+  const marks = library.marks.filter((m) => list.ids.includes(m.id))
+  const jumpTo = async (target, p) => {
+    try {
+      if (!list.ids.includes(target) || groups.archivedSessionIds.includes(target)) throw Error()
+      if (target !== id) {
+        if (p) s.jumps.set(target, { end: p.end, turn: p.turn, time: p.time })
+        await s.ui.openSession(target)
+        return
+      }
+      if (p) {
+        const index =
+          log?.turns.findIndex((t) => t.end === p.end && t.time === p.time && t.turn === p.turn) ??
+          -1
+        if (index < 0) {
+          notify('历史已变化，先刷新时间线再定位。')
+          return
+        }
+        search('')
+        select(p.end)
+        setCount(Math.max(50, log.turns.length - index))
+      }
+      change('时间线')
+    } catch {
+      s.jumps.delete(target)
+      notify('会话不可用或已归档。')
+    }
+  }
   const changeQuery = (v) => {
     search(v)
     setCount(50)
@@ -169,117 +217,196 @@ function Browser({ s, id }) {
           </button>
         </div>
       </header>
-      {error && (
-        <p role="alert" className="tm-note">
-          {error}
-        </p>
+      <div className="tm-tabs" role="group" aria-label="时光机功能">
+        {['时间线', '版本树', '进度与书签', '文件检查点', '会话中心'].map((key) => (
+          <button
+            key={key}
+            disabled={busy}
+            aria-pressed={tab === key}
+            onClick={() => {
+              change(key)
+              notify('')
+            }}
+          >
+            {key}
+          </button>
+        ))}
+      </div>
+      {library.warning && (
+        <p role="status">浏览器本地索引不可用或存在异常条目，历史仍保存在宿主。</p>
       )}
-      {receipt && (
-        <section className="tm-receipt" aria-live="polite">
-          <strong>
-            {receipt.verified ? '已核对分支历史与工作区' : '分支已生成，归属或历史待核对'}
-          </strong>
-          <code>{receipt.child}</code>
-          <div className="tm-actions">
-            <button disabled={busy} onClick={() => run('open')}>
-              打开分支
+      {notice && <p role="status">{notice}</p>}
+      {tab === '版本树' && (
+        <Versions
+          s={s}
+          id={id}
+          links={library.links.filter(
+            (l) => list.ids.includes(l.parent) && list.ids.includes(l.child),
+          )}
+        />
+      )}
+      {tab === '会话中心' && (
+        <Center s={s} id={id} list={list} groups={groups} marks={marks} go={jumpTo} />
+      )}
+      {tab === '文件检查点' && (
+        <Files key={point?.end} id={id} point={point} s={s} files={library.files} />
+      )}
+      {tab === '进度与书签' && (
+        <section className="tm-progress">
+          <h3>本会话进度</h3>
+          <p>
+            目标：{phases[log?.phase] || '未知'} · 已闭合 {log?.turns.length ?? '—'} 轮 · 待处理输入{' '}
+            {log?.pending ?? '—'} · 未结作业 {log?.jobs ?? '—'}
+          </p>
+          <p className="tm-dim">
+            自动标记十轮节点、目标阶段变化和异常回合。只用于定位，不重放操作。
+          </p>
+          {checkpointPoints(log).map((p) => (
+            <button key={p.end} className="tm-line" onClick={() => jumpTo(id, p)}>
+              第 {p.turn} 轮 · {p.why} · {when(p.time)}
             </button>
-            {!receipt.verified && (
-              <button disabled={busy} onClick={() => run('verify')}>
-                重新核对
-              </button>
-            )}
-            {receipt.verified && !receipt.archived && !issue && (
-              <button disabled={busy} onClick={() => setConfirm('archive')}>
-                归档原会话…
-              </button>
-            )}
-            {receipt.archived && <span>原会话已归档</span>}
-            <button disabled={busy} onClick={() => setReceipt(null)}>
-              收起回执
+          ))}
+          <h3>所有书签</h3>
+          {!marks.length && <p>在时间线选中回合即可添加书签。</p>}
+          {marks.map((m) => (
+            <button
+              className="tm-line"
+              key={m.id + '/' + m.end}
+              disabled={groups.archivedSessionIds.includes(m.id)}
+              onClick={() => jumpTo(m.id, m)}
+            >
+              {list.byId[m.id]?.displayTitle || m.id} · 第 {m.turn} 轮 · {m.note || '书签'}
+              {groups.archivedSessionIds.includes(m.id) ? '（已归档）' : ''}
             </button>
-          </div>
+          ))}
         </section>
       )}
-      {loading && <p role="status">正在读取会话历史…</p>}
-      {log && (
-        <div className="tm-split">
-          <div className="tm-index">
-            <input
-              type="search"
-              aria-label="搜索用户输入或轮次"
-              placeholder="搜索用户输入或轮次"
-              value={query}
-              onChange={(e) => changeQuery(e.target.value)}
-            />
-            <nav aria-label="回合时间线">
-              {!filtered.length && (
-                <p>
-                  {query ? '没有匹配的回合。' : '还没有已结束的回合。'}{' '}
-                  {query && <button onClick={() => changeQuery('')}>清空搜索</button>}
-                </p>
-              )}
-              {filtered.slice(0, count).map((p) => (
-                <button
-                  key={p.end}
-                  aria-pressed={point?.end === p.end}
-                  disabled={busy}
-                  onClick={() => select(p.end)}
-                >
-                  <span>
-                    <b>第 {p.turn} 轮</b>
-                    <time>{when(p.time)}</time>
-                  </span>
-                  <span className="tm-snippet">{label(p)}</span>
-                </button>
-              ))}
-              {filtered.length > count && (
-                <button onClick={() => setCount((n) => n + 50)}>显示更早回合</button>
-              )}
-            </nav>
-          </div>
-          {point && (
-            <article>
-              <div className="tm-row">
-                <h3>第 {point.turn} 轮结束后</h3>
-                <span className="tm-badge">{reasons[point.reason] || '其他'}</span>
-              </div>
-              <p className="tm-preview">{label(point)}</p>
-              <dl>
-                {[
-                  ['工作区', group?.title || group?.path || '未分组'],
-                  ['分支点', `#${point.end}`],
-                  ['当前目标', phases[log.phase] || '未知'],
-                  ['后续历史', `${later} 轮 · 留在原会话`],
-                  ['之后的工具调用', `${log.tools - point.toolsThrough} 次`],
-                  ['未结作业 / 团队任务', `${log.jobs} / ${log.tasks}`],
-                  ['历史成员记录', `${log.members} 人 · 非实时状态`],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <dt>{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="tm-dim">
-                只分支对话。文件、远程操作和其他任务不会回滚。不会自动重发消息。
-              </p>
-              {hold && (
-                <p className="tm-note" role="status">
-                  {messages[hold]}
-                </p>
-              )}
-              <button
-                className="tm-primary"
-                disabled={!!hold || busy || !!receipt || uncertain}
-                aria-busy={busy}
-                onClick={() => setConfirm('branch')}
-              >
-                {busy ? '处理中…' : '从此处创建分支'}
-              </button>
-            </article>
+      {tab === '时间线' && (
+        <>
+          {error && (
+            <p role="alert" className="tm-note">
+              {error}
+            </p>
           )}
-        </div>
+          {receipt && (
+            <section className="tm-receipt" aria-live="polite">
+              <strong>
+                {receipt.verified ? '已核对分支历史与工作区' : '分支已生成，归属或历史待核对'}
+              </strong>
+              <code>{receipt.child}</code>
+              <div className="tm-actions">
+                <button disabled={busy} onClick={() => run('open')}>
+                  打开分支
+                </button>
+                {!receipt.verified && (
+                  <button disabled={busy} onClick={() => run('verify')}>
+                    重新核对
+                  </button>
+                )}
+                {receipt.verified && !receipt.archived && !issue && (
+                  <button disabled={busy} onClick={() => setConfirm('archive')}>
+                    归档原会话…
+                  </button>
+                )}
+                {receipt.archived && <span>原会话已归档</span>}
+                <button disabled={busy} onClick={() => setReceipt(null)}>
+                  收起回执
+                </button>
+              </div>
+            </section>
+          )}
+          {loading && <p role="status">正在读取会话历史…</p>}
+          {log && (
+            <div className="tm-split">
+              <div className="tm-index">
+                <input
+                  type="search"
+                  aria-label="搜索用户输入或轮次"
+                  placeholder="搜索用户输入或轮次"
+                  value={query}
+                  onChange={(e) => changeQuery(e.target.value)}
+                />
+                <nav aria-label="回合时间线">
+                  {!filtered.length && (
+                    <p>
+                      {query ? '没有匹配的回合。' : '还没有已结束的回合。'}{' '}
+                      {query && <button onClick={() => changeQuery('')}>清空搜索</button>}
+                    </p>
+                  )}
+                  {filtered.slice(0, count).map((p) => (
+                    <button
+                      key={p.end}
+                      aria-pressed={point?.end === p.end}
+                      disabled={busy}
+                      onClick={() => select(p.end)}
+                    >
+                      <span>
+                        <b>第 {p.turn} 轮</b>
+                        <time>{when(p.time)}</time>
+                      </span>
+                      <span className="tm-snippet">{label(p)}</span>
+                    </button>
+                  ))}
+                  {filtered.length > count && (
+                    <button onClick={() => setCount((n) => n + 50)}>显示更早回合</button>
+                  )}
+                </nav>
+              </div>
+              {point && (
+                <article>
+                  <div className="tm-row">
+                    <h3>第 {point.turn} 轮结束后</h3>
+                    <span className="tm-badge">{reasons[point.reason] || '其他'}</span>
+                  </div>
+                  <p className="tm-preview">{label(point)}</p>
+                  {point.human && point.reason === 'completed' && (
+                    <Draft key={point.end} s={s} id={id} point={point} disabled={busy || !!hold} />
+                  )}
+                  <Bookmark
+                    id={id}
+                    point={point}
+                    s={s}
+                    mark={marks.find(
+                      (m) => m.id === id && m.end === point.end && m.time === point.time,
+                    )}
+                  />
+                  <dl>
+                    {[
+                      ['工作区', group?.title || group?.path || '未分组'],
+                      ['分支点', `#${point.end}`],
+                      ['当前目标', phases[log.phase] || '未知'],
+                      ['后续历史', `${later} 轮 · 留在原会话`],
+                      ['之后的工具调用', `${log.tools - point.toolsThrough} 次`],
+                      ['未结作业 / 团队任务', `${log.jobs} / ${log.tasks}`],
+                      ['历史成员记录', `${log.members} 人 · 非实时状态`],
+                    ].map(([k, v]) => (
+                      <div key={k}>
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="tm-dim">
+                    只分支对话。文件、远程操作和其他任务不会回滚。不会自动重发消息。
+                  </p>
+                  {hold && (
+                    <p className="tm-note" role="status">
+                      {messages[hold]}
+                    </p>
+                  )}
+                  <button
+                    className="tm-primary"
+                    disabled={!!hold || busy || !!receipt || uncertain}
+                    aria-busy={busy}
+                    onClick={() => setConfirm('branch')}
+                  >
+                    {busy ? '处理中…' : '从此处创建分支'}
+                  </button>
+                </article>
+              )}
+            </div>
+          )}
+        </>
       )}
       <dialog ref={dialog} aria-labelledby="tm-title" onCancel={() => setConfirm(null)}>
         <h3 id="tm-title">
@@ -308,7 +435,8 @@ function Browser({ s, id }) {
 
 export function apply(ctx) {
   const s = {
-    parents: new Map(),
+    library: createLibrary(),
+    jumps: new Map(),
     sessions: ctx.get('sessions'),
     workspaces: ctx.get('workspaces'),
     ui: ctx.get('uiWorkspace'),

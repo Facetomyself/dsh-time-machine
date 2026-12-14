@@ -151,3 +151,44 @@ export function archiveSource(s, source, receipt, signal) {
     if (!membership(s, source.id).archived) throw new Problem('archive')
   })
 }
+
+// The management panel has no verified replacement session. Check its own
+// target afresh instead of inferring readiness from a stale list snapshot.
+export function changeArchive(s, item, signal) {
+  return locked(item.id, async () => {
+    const inspect = () => {
+      const m = membership(s, item.id)
+      if (
+        m.archived !== item.archived ||
+        !m.row ||
+        m.row.running !== false ||
+        m.row.cwd !== item.cwd ||
+        m.group?.workspaceId !== item.owner ||
+        (item.archived ? m.issue !== 'archived' : m.issue !== null)
+      )
+        throw new Problem('changed')
+    }
+    inspect()
+    if (item.archived) {
+      signal.throwIfAborted()
+      await s.workspaces.unarchiveSession(item.id)
+    } else {
+      const log = await history(s.api, item.id, signal)
+      if (log.cursor !== item.cursor) throw new Problem('changed')
+      if (
+        log.open ||
+        log.pending ||
+        log.approvals ||
+        log.tasks ||
+        log.jobs ||
+        !['none', 'paused', 'complete'].includes(log.phase)
+      )
+        throw new Problem('busy')
+      await idle(s, item.id, log.cursor, signal)
+      signal.throwIfAborted()
+      inspect()
+      await s.workspaces.archiveSession(item.id, { stopActivity: false })
+    }
+    if (membership(s, item.id).archived === item.archived) throw new Problem('archive')
+  })
+}

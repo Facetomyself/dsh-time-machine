@@ -1,5 +1,7 @@
 // Exercise the real Web host on loopback with a fresh home and synthetic data.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
@@ -85,7 +87,7 @@ async function open() {
     .first()
     .click({ timeout: 6500 })
     .catch(() => {})
-  const item = page.getByText(/^(?:Time Machine demo|未命名|Untitled)$/).first()
+  const item = page.getByText(/^(?:Time Machine demo|Branch demo|未命名|Untitled)$/).first()
   await item.click()
   await page.getByText('时光机', { exact: true }).first().click()
   await page.locator('.tm-view nav button').first().waitFor()
@@ -95,11 +97,13 @@ try {
   assert.equal(host.version, '0.2.2-rc.1')
   await mkdir(join(profile, 'node_modules'), { recursive: true })
   await mkdir(cwd)
-  await symlink(resolve('.'), join(profile, 'node_modules', name), 'dir')
+  const archive = process.env.TM_PACKAGE && resolve(process.env.TM_PACKAGE)
+  const installed = join(profile, 'node_modules', name)
+  if (!archive) await symlink(resolve('.'), installed, 'dir')
   const meta = {
     name: 'dsh-profile-tmtest',
     private: true,
-    dependencies: { [name]: `link:${resolve('.')}` },
+    dependencies: { [name]: archive ? `file:${archive}` : `link:${resolve('.')}` },
     dsh: {
       profile: {
         bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', name],
@@ -108,6 +112,30 @@ try {
     },
   }
   await writeFile(join(profile, 'package.json'), JSON.stringify(meta))
+  if (archive) {
+    execFileSync(
+      'npm',
+      [
+        'install',
+        '--offline',
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+        '--no-update-notifier',
+        '--cache',
+        join(temp, 'npm-cache'),
+      ],
+      { cwd: profile, env: { HOME: temp, PATH: process.env.PATH }, stdio: 'pipe' },
+    )
+    assert(!(await lstat(installed)).isSymbolicLink())
+    for (const file of ['lib/client.js', 'bin/snapshots.mjs', 'bin/watch.mjs', 'bin/audit.mjs'])
+      assert((await readFile(join(installed, file))).equals(await readFile(resolve(file))))
+    execFileSync(process.execPath, [join(installed, 'bin/watch.mjs'), '--help'], {
+      cwd,
+      env: { HOME: temp, PATH: process.env.PATH },
+    })
+    console.log('Verified offline package installation')
+  }
   await writeFile(
     join(profile, 'cordis.patch.yml'),
     `
@@ -145,6 +173,42 @@ try {
   })
   const events = [title, ...appendTurn(original, host.llm, 1), ...appendTurn(original, host.llm, 2)]
   await withStore(host, root, (db) => persist(db, original, events))
+  const backup = join(temp, 'audit')
+  await mkdir(backup, { mode: 0o700 })
+  const logPath = await withStore(host, root, (db) => db.locate(original.header).path)
+  const digest = createHash('sha256')
+    .update(await readFile(logPath))
+    .digest('hex')
+  const audit = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        join(installed, 'bin/audit.mjs'),
+        '--source',
+        logPath,
+        '--cwd',
+        cwd,
+        '--id',
+        source,
+        '--sha256',
+        digest,
+        '--backup',
+        backup,
+      ],
+      {
+        cwd,
+        env: {
+          HOME: temp,
+          DSH_HOME: temp,
+          PATH: process.env.PATH,
+          ...(process.env.DSH_ROOT ? { DSH_ROOT: process.env.DSH_ROOT } : {}),
+        },
+        encoding: 'utf8',
+      },
+    ),
+  )
+  assert.equal(audit.ok, true)
+  assert.equal(audit.turns, 2)
   browser = await chromium.launch({ executablePath: exe, headless: true, chromiumSandbox: true })
   await open()
   const panel = page.locator('.tm-view')
@@ -153,7 +217,93 @@ try {
   await filter.fill('no_such_question')
   await panel.getByText('清空搜索', { exact: true }).click()
   await panel.getByText('第 1 轮', { exact: true }).click()
-  if (process.env.TM_SCREENSHOT === '1') await panel.screenshot({ path: 'assets/timeline.png' })
+  const click = (name) => panel.getByRole('button', { name, exact: true }).click()
+  const shot = async (name) => {
+    if (process.env.TM_SCREENSHOT === '1') await panel.screenshot({ path: `assets/${name}.png` })
+  }
+  await click('编辑为草稿')
+  await page.waitForFunction(
+    () => document.querySelector('.tm-draft[open] textarea')?.value === 'Question 1',
+  )
+  assert.equal(await panel.getByLabel('用户消息草稿').inputValue(), 'Question 1')
+  await panel.getByLabel('用户消息草稿').fill('Not sent')
+  await click('关闭并丢弃')
+  await panel.getByLabel('本轮书签').fill('Milestone')
+  await click('添加书签')
+  await shot('timeline')
+  await click('进度与书签')
+  await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).click()
+  await panel.getByText('第 1 轮结束后', { exact: true }).waitFor()
+  await click('文件检查点')
+  await panel.locator('textarea').fill('src/main.js')
+  assert(
+    (await panel.locator('.tm-command code').textContent()).includes('--turn 1 -- src/main.js'),
+  )
+  const local = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, [join(installed, 'bin/snapshots.mjs'), ...args], {
+        cwd,
+        env: { HOME: temp, PATH: process.env.PATH },
+        encoding: 'utf8',
+      }),
+    )
+  await mkdir(join(cwd, 'src'))
+  const files = ['src/main.js', 'app.js']
+  for (const path of files) await writeFile(join(cwd, path), 'before\n')
+  const saved = local('save', '--session', source, '--turn', '1', '--', ...files)
+  for (const path of files) await writeFile(join(cwd, path), 'after\n')
+  const receipt = local('diff', saved.id)
+  await panel
+    .locator('.tm-files input[type=file]')
+    .setInputFiles({
+      name: 'diff.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(receipt)),
+    })
+  await panel.locator('.tm-file').first().waitFor()
+  await panel.getByLabel(/已核对差异/).check()
+  assert((await panel.innerText()).includes('dsh-time-snapshot restore'))
+  await panel.locator('.tm-file input').last().uncheck()
+  assert(!(await panel.innerText()).includes('dsh-time-snapshot restore'))
+  await shot('files')
+  const only = local('diff', saved.id, '--', files[1])
+  await panel
+    .locator('.tm-files input[type=file]')
+    .setInputFiles({
+      name: 'one.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(only)),
+    })
+  await page.waitForFunction(() => document.querySelectorAll('.tm-file').length === 1)
+  await panel.getByLabel(/已核对差异/).check()
+  const expected = `dsh-time-snapshot restore ${saved.id} --expect ${only.preview} -- ${files[1]}`
+  assert.equal(
+    await panel.locator('.tm-command code').filter({ hasText: 'snapshot restore' }).textContent(),
+    expected,
+  )
+  const restored = local('restore', saved.id, '--expect', only.preview, '--', files[1])
+  assert.deepEqual(restored.restored, [files[1]])
+  assert.equal(await readFile(join(cwd, files[1]), 'utf8'), 'before\n')
+  assert.equal(await readFile(join(cwd, files[0]), 'utf8'), 'after\n')
+  await click('会话中心')
+  await panel.getByText('备份与恢复诊断', { exact: true }).click()
+  await panel
+    .locator('.tm-inspect input[type=file]')
+    .setInputFiles({
+      name: 'audit.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(audit)),
+    })
+  await panel.getByText(/本地回执（未认证）：通过/).waitFor()
+  const download = page.waitForEvent('download')
+  await click('导出诊断摘要')
+  const file = await download
+  const report = JSON.parse(await readFile(await file.path(), 'utf8'))
+  assert.equal(report.sessionId, source)
+  assert.equal(report.offlineReceipt.sha256, digest)
+  assert(!JSON.stringify(report).includes('Question 1'))
+  await shot('center')
+  await click('时间线')
   await panel.getByText('从此处创建分支', { exact: true }).click()
   await panel.getByText('取消', { exact: true }).click()
   await page.setViewportSize({ width: 412, height: 820 })
@@ -165,12 +315,50 @@ try {
   const child = await panel.locator('code').textContent()
   assert(child && child !== source)
   console.log('verified branch')
-  await panel.getByText('归档原会话…', { exact: true }).click()
+  await click('版本树')
+  const tree = panel.locator('.tmv-tree')
+  assert.equal(await tree.locator('li').count(), 2)
+  await click('对比回合')
+  await panel
+    .locator('.tmv-result')
+    .getByText(/差异 1 轮/)
+    .waitFor()
+  await shot('versions')
+  await click('重命名')
+  await panel.getByLabel('分支名称').fill('Branch demo')
+  await click('保存名称')
+  await tree.getByText('Branch demo', { exact: true }).waitFor()
+  await click('时间线')
+  await click('打开分支')
+  if (!(await page.locator('.tm-view').isVisible()))
+    await page.getByText('时光机', { exact: true }).first().click()
+  await page.waitForFunction(() =>
+    document.querySelector('.tm-view header')?.innerText.includes('1 个闭合回合'),
+  )
+  await click('进度与书签')
+  await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).click()
+  if (!(await page.locator('.tm-view').isVisible()))
+    await page.getByText('时光机', { exact: true }).first().click()
+  await page.waitForFunction(() =>
+    document.querySelector('.tm-view header')?.innerText.includes('2 个闭合回合'),
+  )
+  await panel.getByText('第 1 轮结束后', { exact: true }).waitFor()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  if (!(await page.locator('.tm-view').isVisible()))
+    await page.getByText('时光机', { exact: true }).first().click()
+  await click('版本树')
+  await panel.locator('.tmv-tree li').nth(1).waitFor()
+  await click('进度与书签')
+  await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).waitFor()
+  await click('会话中心')
+  await panel.getByRole('searchbox').fill(source)
+  await panel.locator('.tm-center nav button').first().click()
+  await click('归档会话…')
   await panel.getByText('确认归档', { exact: true }).click()
   await page.waitForFunction(
     () =>
       !document.querySelector('.tm-view') ||
-      document.querySelector('.tm-view').innerText.includes('原会话已归档'),
+      document.querySelector('.tm-view').innerText.includes('已归档'),
   )
   if (await panel.getByText('打开分支', { exact: true }).isVisible())
     await panel.getByText('打开分支', { exact: true }).click()
@@ -191,9 +379,20 @@ try {
   assert.equal(await page.locator('.tm-view nav button').count(), 1)
   assert.equal(await page.locator('.tm-view .tm-snippet').textContent(), 'Question 1')
   assert((await page.locator('.tm-view header').innerText()).includes('Example'))
+  await page.locator('.tm-view').getByRole('button', { name: '会话中心', exact: true }).click()
+  await page.locator('.tm-view').getByRole('button', { name: '归档', exact: true }).click()
+  await page.locator('.tm-center nav button').first().click()
+  await page.getByRole('button', { name: '恢复归档…', exact: true }).click()
+  await page.getByRole('button', { name: '确认恢复', exact: true }).click()
+  await page.locator('.tm-center').getByRole('button', { name: '归档会话…', exact: true }).waitFor()
   await browser.close()
   browser = null
   await stop()
+  assert(
+    !JSON.parse(
+      await readFile(join(temp, 'storages', 'workspace.json'), 'utf8'),
+    ).global.archivedSessionIds.includes(source),
+  )
   await withStore(host, root, async (db) => {
     const all = await db.list()
     assert(all.some((x) => x.header.id === child))
