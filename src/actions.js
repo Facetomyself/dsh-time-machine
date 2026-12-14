@@ -1,0 +1,153 @@
+import { history, membership, Problem, restriction } from './history.js'
+
+const inFlight = new Set()
+async function locked(key, operation) {
+  if (inFlight.has(key)) throw new Problem('busy')
+  inFlight.add(key)
+  try {
+    return await operation()
+  } finally {
+    inFlight.delete(key)
+  }
+}
+
+function grouped(s, id, owner) {
+  const m = membership(s, id)
+  if (m.issue) throw new Problem(m.issue)
+  if (m.group.workspaceId !== owner) throw new Problem('changed')
+  return m
+}
+
+async function idle(s, id, cursor, signal) {
+  const result = await s.api.state({ sessionId: id }, signal)
+  if (!result?.ok) throw new Problem('read')
+  const state = result.value
+  if (state.cursor !== cursor) throw new Problem('changed')
+  if (
+    state.running !== false ||
+    state.pendingInput?.length !== 0 ||
+    !(state.queue?.length === 0 || (state.active === false && state.queue === null))
+  )
+    throw new Problem('busy')
+}
+
+async function preflight(s, source, signal) {
+  const { id, owner, log, point } = source
+  const issue = restriction(log, point)
+  if (issue) throw new Problem(issue)
+  grouped(s, id, owner)
+  await idle(s, id, log.cursor, signal)
+  signal.throwIfAborted()
+  grouped(s, id, owner)
+}
+
+// Compare matching, bounded Remote pages without storing message contents.
+// Cuts, not live cursors, keep a later append out of the comparison.
+async function samePrefix(api, source, child, end, signal) {
+  let beforeSeq = end + 1
+  for (let page = 0; page < 128; page++) {
+    signal.throwIfAborted()
+    const pair = await Promise.all(
+      [source, child].map((sessionId) =>
+        api.page(
+          {
+            address: { kind: 'session', sessionId },
+            throughSeq: end,
+            beforeSeq,
+            maxMessages: 48,
+          },
+          signal,
+        ),
+      ),
+    )
+    if (!pair.every((r) => r.ok && r.value.cursor === end)) return false
+    const [a, b] = pair.map((r) => r.value)
+    if (
+      !a.records?.length ||
+      a.hasMore !== b.hasMore ||
+      JSON.stringify(a.records) !== JSON.stringify(b.records)
+    )
+      return false
+    if (!a.records.every((entry, i) => entry.event.seq === beforeSeq - a.records.length + i))
+      return false
+    beforeSeq -= a.records.length
+    if (!a.hasMore) return beforeSeq === 0
+  }
+  return false
+}
+
+// Never blindly retry a mutation: publication can succeed before attachment,
+// the client reply or a projection refresh fails. Return a partial receipt.
+export async function verify(s, source, child, signal, timeout = 5000) {
+  if (!child || child === source.id) throw new Problem('invalid')
+  const result = { child, verified: false }
+  try {
+    await s.sessions.refresh()
+    const deadline = Date.now() + timeout
+    while (membership(s, child).issue && Date.now() < deadline) {
+      signal.throwIfAborted()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const m = grouped(s, child, source.owner)
+    if (m.row.cwd !== source.cwd) throw new Problem('group')
+    const log = await history(s.api, child, signal)
+    const last = log.turns.at(-1)
+    if (
+      log.cut !== source.point.end + 1 ||
+      last?.end !== source.point.end ||
+      last.reason !== 'completed' ||
+      log.open ||
+      log.pending ||
+      log.jobs ||
+      log.tasks ||
+      log.approvals ||
+      log.goalSeq > last.end ||
+      log.phase !== source.point.phase
+    )
+      throw new Problem('invalid')
+    if (!(await samePrefix(s.api, source.id, child, last.end, signal))) throw new Problem('invalid')
+    await idle(s, child, log.cursor, signal)
+    grouped(s, child, source.owner)
+    return { ...result, verified: true, childCursor: log.cursor }
+  } catch {
+    return result
+  }
+}
+
+export function branch(s, source, signal) {
+  return locked(source.id, async () => {
+    await preflight(s, source, signal)
+    let child
+    try {
+      child = await s.sessions.fork({
+        sessionId: source.id,
+        atSeq: source.point.end,
+        allowMigration: false,
+        increaseTitle: false,
+      })
+    } catch (e) {
+      const details = e.rpcError?.details
+      if (
+        e.rpcError?.code === 'session/workspace-attach-failed' &&
+        typeof details?.sessionId === 'string'
+      ) {
+        return { child: details.sessionId, verified: false }
+      }
+      throw new Problem('uncertain')
+    }
+    return verify(s, source, child, signal)
+  })
+}
+
+export function archiveSource(s, source, receipt, signal) {
+  return locked(source.id, async () => {
+    if (!receipt.verified || receipt.child === source.id || !receipt.child)
+      throw new Problem('invalid')
+    await preflight(s, source, signal)
+    const latest = await verify(s, source, receipt.child, signal, 0)
+    if (!latest.verified || latest.childCursor !== receipt.childCursor) throw new Problem('changed')
+    await preflight(s, source, signal)
+    await s.workspaces.archiveSession(source.id, { stopActivity: false })
+    if (!membership(s, source.id).archived) throw new Problem('archive')
+  })
+}
