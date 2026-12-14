@@ -1,5 +1,5 @@
-import { history, membership, Problem, restriction, canEdit } from './history.js'
-import { editableText } from './library.js'
+import { history, membership, Problem, restriction, canEdit, emptyRestriction } from './history.js'
+import { readDraft } from './library.js'
 
 // Anchor to the durable RPC / final reply id. Never use a visible row index,
 // matching prose or approximate times: rows can be recycled by the virtual list.
@@ -24,9 +24,8 @@ export async function preview(s, id, side, key, signal) {
   // immediately before it. Do not demand a successful response to the draft.
   if (before && !canEdit(anchor))
     throw new Problem(anchor.reason === 'blocked' ? 'blocked' : 'ending')
-  const problem = restriction(log, point ?? anchor)
+  const problem = point ? restriction(log, point) : emptyRestriction(log, anchor)
   if (problem) throw new Problem(problem)
-  if (!point && log.goalSeq >= 0) throw new Problem('goal')
   const source = { id, owner: group.workspaceId, cwd: row.cwd, point, log }
   const plan = {
     source,
@@ -37,7 +36,9 @@ export async function preview(s, id, side, key, signal) {
   }
   if (before) {
     try {
-      plan.draft = await editableText(s.api, id, anchor, signal)
+      const { text, omitted } = await readDraft(s.api, id, anchor, signal)
+      plan.draft = text
+      plan.omitted = omitted
     } catch {
       signal.throwIfAborted()
       throw new Problem('textOnly')

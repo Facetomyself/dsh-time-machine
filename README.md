@@ -2,7 +2,7 @@
 
 [DeepSeek Harness Web](https://github.com/deepseek-ai/deepseek-harness) 的时间线、版本树、跨会话书签、归档管理与本地文件检查点。**创建对话分支不修改原会话，不重发消息，不回滚工程文件。**
 
-[下载 1.1.1](https://github.com/Facetomyself/dsh-time-machine/releases/tag/v1.1.1) · [文件快照](docs/files.md) · [会话备份与离线诊断](docs/audit.md) · [变更记录](CHANGELOG.md)
+[下载 1.1.2](https://github.com/Facetomyself/dsh-time-machine/releases/tag/v1.1.2) · [文件快照](docs/files.md) · [会话备份与离线诊断](docs/audit.md) · [变更记录](CHANGELOG.md)
 
 ## 直接在对话中回溯
 
@@ -10,13 +10,13 @@
 
 ![消息操作栏](assets/inline.png)
 
-- **你的消息 → 回溯并编辑**：保留到上一完整回合，新分支的空输入框带回这一条纯文本，不会自动发送。第一轮没有可继承的对话，使用同一工作区的新空白会话，此时不创建虚构的树节点。
+- **你的消息 → 回溯并编辑**：保留到上一完整回合，新分支的空输入框带回这一条消息的文字，不会自动发送。第一轮没有可继承的对话，使用同一工作区的新空白会话。已清空的历史队列与已清除的目标不带入，也不创建虚构的树节点。创建前仍检查当前活动、队列、目标和工作区；第一轮末尾的分支不适用此例外。
 - **助手回复 → 回溯并继续**：保留到所选回答结束，在新分支接着聊。仅原会话保留后续内容。使用「返回原会话」切回。
 - **确认前**：核对回合号、工作区与保留范围。两条路径均不修改原会话或磁盘文件。归属未核实不自动切换；收到不完整回执时先按 ID 核对，不能盲目重试。
 
 ![聊天内回溯确认](assets/rewind.png)
 
-DSH 0.2.2-rc.1 的用户消息操作栏没有独立列表接口，插件从官方用户消息扩展位仅向同一气泡的操作栏挂载按钮。没有来源标识的老消息、共享访客、自动或插队输入不提供用户侧按钮；不按文字猜位置。多输入和附件不回填。对已停止、出错、中断的普通提问，仍可在提问旁回到发送前；要保留部分进展，选择「从此轮末尾分支」。原始状态不改为成功，未处理的工作不会重跑。新输入框已有内容、附件或队列时不覆盖。首轮返回关联仅在当前页面生效。单独的「时光机」页仍可进行历史浏览和管理。
+DSH 0.2.2-rc.1 的用户消息操作栏没有独立列表接口，插件从官方用户消息扩展位仅向同一气泡的操作栏挂载按钮。没有来源标识的老消息、共享访客、自动或插队输入不提供用户侧按钮；不按文字猜位置。多条输入、无文字的附件或未知内容不会回填。单条消息中有一段文字和文件或图片时，预览标明附件数量，确认「仅回填文字」后需自行重新添加附件。对已停止、出错、中断的普通提问，仍可在提问旁回到发送前；要保留部分进展，选择「从此轮末尾分支」。原始状态不改为成功，未处理的工作不会重跑。新输入框已有内容、附件或队列时不覆盖。首轮返回关联仅在当前页面生效。单独的「时光机」页仍可进行历史浏览和管理。
 
 交互参考了 [Orca 的回溯入口](https://github.com/stablyai/orca/blob/c5624c1773069208fbf74cf099fa181c92856a31/src/renderer/src/components/native-chat/messages/actions/NativeChatRewindAction.tsx) 和 [确认流程](https://github.com/stablyai/orca/blob/c5624c1773069208fbf74cf099fa181c92856a31/src/renderer/src/components/native-chat/messages/actions/NativeChatRewindDialog.tsx)。这里通过 DSH 原生分支实现，不丢弃原会话。
 
@@ -27,15 +27,15 @@ DSH 0.2.2-rc.1 的用户消息操作栏没有独立列表接口，插件从官�
 
 ```sh
 # 在干净目录下载，SHA256SUMS 与安装包须来自同一版本。
-base=https://github.com/Facetomyself/dsh-time-machine/releases/download/v1.1.1
-curl -fLO "$base/dsh-time-machine-1.1.1.tgz"
+base=https://github.com/Facetomyself/dsh-time-machine/releases/download/v1.1.2
+curl -fLO "$base/dsh-time-machine-1.1.2.tgz"
 curl -fLO "$base/SHA256SUMS"
-sha256sum -c SHA256SUMS && dsh plugin --profile web add "file:$PWD/dsh-time-machine-1.1.1.tgz"
+sha256sum -c SHA256SUMS && dsh plugin --profile web add "file:$PWD/dsh-time-machine-1.1.2.tgz"
 ```
 
 安装前请备份配置档，并确认没有需要保护的运行任务。保留本地安装包路径；在维护窗口由服务管理者重新加载对应配置档，不要重复启动共享生产数据根的实例。升级旧版使用相同包名。卸载：`dsh plugin --profile web remove dsh-time-machine`。普通会话与原生分支不会随插件卸载而删除。需要回退插件版本时，重新安装先前核验的发行包，不要覆盖会话目录。
 
-文件操作是**可选的本地功能**。要在终端使用短命令，在相同安装包目录运行 `npm install --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund ./dsh-time-machine-1.1.1.tgz`，使用 `$HOME/.local/node_modules/.bin/` 下的命令或将该目录加入 PATH。仅装 Web 插件不代表 CLI 在当前终端的 PATH 中。源码使用者也可直接通过 `node` 执行 `bin/` 下的相应脚本。
+文件操作是**可选的本地功能**。要在终端使用短命令，在相同安装包目录运行 `npm install --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund ./dsh-time-machine-1.1.2.tgz`，使用 `$HOME/.local/node_modules/.bin/` 下的命令或将该目录加入 PATH。仅装 Web 插件不代表 CLI 在当前终端的 PATH 中。源码使用者也可直接通过 `node` 执行 `bin/` 下的相应脚本。
 
 ## 五个视图
 
@@ -96,9 +96,10 @@ npm ci --ignore-scripts
 npm test
 npm run test:host
 npm pack
-CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.1.1.tgz" npm run test:browser
-TM_STOPPED=auto CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.1.1.tgz" npm run test:browser
-TM_INLINE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.1.1.tgz" npm run test:browser
+CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.1.2.tgz" npm run test:browser
+TM_FIRST_FILE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.1.2.tgz" npm run test:browser
+TM_STOPPED=auto CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.1.2.tgz" npm run test:browser
+TM_INLINE=1 CHROMIUM_BIN=/path/to/chromium TM_PACKAGE="$PWD/dsh-time-machine-1.1.2.tgz" npm run test:browser
 ```
 
 测试仅使用合成记录。宿主测试使用已安装的 DSH，或设置 `DSH_ROOT` 为安装包目录。Web 测试需要 `dsh` 命令和支持沙箱的 Chromium；临时 HOME、DSH_HOME、配置档和工作区彼此独立。测试实例只听回环随机端口，关闭后以同一测试根重启检查。设置 `TM_PACKAGE` 会从本地发行包离线安装而不是链接开发目录。安装范围变化前重新验收。提交问题请使用最小合成样本，不要附上真实日志或登录信息。

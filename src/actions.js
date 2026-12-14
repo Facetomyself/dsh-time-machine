@@ -1,4 +1,4 @@
-import { history, membership, Problem, restriction } from './history.js'
+import { history, membership, Problem, restriction, emptyRestriction } from './history.js'
 
 const inFlight = new Set()
 async function locked(key, operation) {
@@ -32,13 +32,20 @@ async function idle(s, id, cursor, signal) {
 }
 
 async function preflight(s, source, signal) {
-  const { id, owner, log, point } = source
+  const { log, point } = source
   const issue = restriction(log, point)
   if (issue) throw new Problem(issue)
-  grouped(s, id, owner)
+  await currentSource(s, source, signal)
+}
+
+async function currentSource(s, { id, owner, cwd, log }, signal) {
+  const check = () => {
+    if (grouped(s, id, owner).row.cwd !== cwd) throw new Problem('changed')
+  }
+  check()
   await idle(s, id, log.cursor, signal)
   signal.throwIfAborted()
-  grouped(s, id, owner)
+  check()
 }
 
 // Compare matching, bounded Remote pages without storing message contents.
@@ -146,9 +153,16 @@ export function branch(s, source, signal) {
 export function startEmpty(s, plan, signal) {
   const { source, anchor } = plan
   return locked(source.id, async () => {
-    if (!plan.before || source.point || source.log.turns[0] !== anchor || source.log.goalSeq >= 0)
+    if (
+      !plan.before ||
+      source.point !== undefined ||
+      typeof plan.draft !== 'string' ||
+      !plan.draft.trim()
+    )
       throw new Problem('boundary')
-    await preflight(s, { ...source, point: anchor }, signal)
+    const issue = emptyRestriction(source.log, anchor)
+    if (issue) throw new Problem(issue)
+    await currentSource(s, source, signal)
     const known = new Set(s.sessions.list.getSnapshot().ids)
     let child
     try {
@@ -183,6 +197,7 @@ export function startEmpty(s, plan, signal) {
       const log = await history(s.api, child, signal)
       if (
         log.open ||
+        log.cut ||
         log.turns.length ||
         log.pending ||
         log.goalSeq >= 0 ||

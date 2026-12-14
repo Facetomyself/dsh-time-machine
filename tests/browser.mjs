@@ -172,11 +172,34 @@ try {
     source: { kind: 'user' },
     messageSeqs: [],
   })
+  const firstFile = process.env.TM_FIRST_FILE === '1'
   const scenario = process.env.TM_STOPPED
   const events = [
     title,
-    ...appendTurn(original, host.llm, 1),
+    ...appendTurn(original, host.llm, 1, firstFile ? 'first-file' : 'completed'),
+    ...(firstFile
+      ? [
+          original.append('agent/inbox/spliced', {
+            target: 'next-step',
+            start: 0,
+            inserted: [],
+            removedCount: 1,
+            outcome: 'canceled',
+          }),
+        ]
+      : []),
     ...appendTurn(original, host.llm, 2, scenario),
+    ...(firstFile
+      ? [
+          original.append('goal/change', {
+            kind: 'goal/change',
+            version: 1,
+            operation: 'clear',
+            cleared: { id: 'demo-goal', revision: 2 },
+            clearedAt: 300,
+          }),
+        ]
+      : []),
   ]
   await withStore(host, root, (db) => persist(db, original, events))
   const backup = join(temp, 'audit')
@@ -216,7 +239,72 @@ try {
   assert.equal(audit.ok, true)
   assert.equal(audit.turns, 2)
   browser = await chromium.launch({ executablePath: exe, headless: true, chromiumSandbox: true })
-  if (scenario) {
+  if (firstFile) {
+    await open(true)
+    const modal = page.locator('.tmr-dialog[open]')
+    const clickFirst = async () => {
+      await page.getByText('Question 1', { exact: true }).first().hover()
+      await page.locator('[data-tmr=user]').first().click()
+      await modal.getByText('1 个附件需重新添加', { exact: true }).waitFor()
+      assert((await modal.innerText()).includes('不继承历史'))
+      assert(!(await modal.innerText()).includes('sample.md'))
+    }
+    await clickFirst()
+    await page.keyboard.press('Escape')
+    await modal.waitFor({ state: 'detached' })
+    await clickFirst()
+    await modal.getByRole('button', { name: '仅回填文字' }).click()
+    await page.locator('button.tmr-back').first().waitFor()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[contenteditable=true],textarea')].some(
+        (e) => (e.value || e.innerText || '').trim() === 'Question 1',
+      ),
+    )
+    assert(
+      !/sample\.md|fixture queue|Answer 1|Answer 2/.test(await page.locator('body').innerText()),
+    )
+    await page.locator('button.tmr-back').first().click()
+    await page.getByText('Question 2', { exact: true }).first().waitFor()
+    await browser.close()
+    browser = null
+    await stop()
+    await withStore(host, root, async (db) => {
+      const all = await db.list()
+      let originalSeen = false,
+        blanks = 0
+      for (const { header } of all) {
+        const handle = await db.open(header.id, 'read')
+        try {
+          const rows = (await handle.read()).events
+          if (header.id === source) {
+            originalSeen = true
+            assert.deepEqual(rows.slice(0, events.length), events)
+            assert.equal(rows.filter((e) => e.type === 'user/message').length, 2)
+          } else {
+            blanks++
+            assert(!header.isSeeded)
+            assert(
+              !rows.some((e) =>
+                [
+                  'turn/start',
+                  'user/message',
+                  'assistant/message',
+                  'agent/inbox/spliced',
+                  'goal/change',
+                ].includes(e.type),
+              ),
+            )
+          }
+        } finally {
+          await handle.close()
+        }
+      }
+      assert(originalSeen && blanks > 0)
+    })
+    console.log(
+      'PASS: first user message / file + text / drained queue / cleared goal / empty destination / no send / source intact',
+    )
+  } else if (scenario) {
     await open(true)
     await page.getByText('Question 1', { exact: true }).first().waitFor()
     console.log('stopped scenario', scenario, 'tails', await page.locator('.tmr-tail').count())

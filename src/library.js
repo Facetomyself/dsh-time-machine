@@ -190,6 +190,12 @@ export function readAudit(data, id) {
 }
 
 export async function editableText(api, id, point, signal) {
+  const draft = await readDraft(api, id, point, signal)
+  if (draft.omitted) throw Error()
+  return draft.text
+}
+
+export async function readDraft(api, id, point, signal) {
   if (!canEdit(point)) throw Error()
   let beforeSeq = point.end + 1
   const messages = []
@@ -215,18 +221,28 @@ export async function editableText(api, id, point, signal) {
           e.type !== 'turn/start' ||
           e.data.turn !== point.turn ||
           messages.length !== 1 ||
-          messages[0]?.length !== 1 ||
-          messages[0][0]?.type !== 'text'
+          !Array.isArray(messages[0])
         )
           throw Error()
-        const text = messages[0][0].text
+        // Only explicit, typed attachment references may be omitted. Do not
+        // return any filenames, paths, data or attachment identifiers.
+        const parts = messages[0].filter((b) => b?.type === 'text')
+        const omitted = messages[0].filter(
+          (b) =>
+            ['file', 'image'].includes(b?.type) &&
+            typeof b.attachment?.attachmentId === 'string' &&
+            b.attachment.attachmentId.length > 0,
+        ).length
+        if (parts.length !== 1 || parts.length + omitted !== messages[0].length) throw Error()
+        const text = parts[0].text
         if (
           typeof text !== 'string' ||
+          !text.trim() ||
           text.length > 65536 ||
           text.trim().slice(0, 240) !== point.text
         )
           throw Error()
-        return text
+        return { text, omitted }
       }
     }
     if (!r.value.hasMore) break

@@ -269,8 +269,21 @@ export const supportedEnd = (reason) => endings.has(reason)
 export const canEdit = (point) =>
   !!point?.human && point.inputs === 1 && !point.foreign && supportedEnd(point.reason)
 
+function occupied(log) {
+  return log.open || log.jobs || log.tasks || log.approvals || log.pending
+}
+
+// A fresh composer has no inherited prefix. The end of the first turn is
+// not a substitute for the state before the user's first message.
+export function emptyRestriction(log, anchor) {
+  if (!anchor || log.turns[0] !== anchor || !canEdit(anchor) || !anchor.rpc) return 'boundary'
+  if (occupied(log)) return 'busy'
+  if (log.phase !== 'none') return 'goal'
+  return null
+}
+
 export function restriction(log, point) {
-  if (log.open || log.jobs || log.tasks || log.approvals || log.pending) return 'busy'
+  if (occupied(log)) return 'busy'
   if (!point || !log.turns.includes(point)) return 'boundary'
   if (point.foreign) return 'foreign'
   if (point.reason === 'blocked') return 'blocked'

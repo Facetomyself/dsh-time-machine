@@ -237,7 +237,9 @@ function Prompt({ s, id, side, anchor, close }) {
               </strong>
               <p>
                 {draft
-                  ? '原对话完整保留，这条消息将放回新输入框，不自动发送。'
+                  ? plan.source.point
+                    ? '原对话完整保留，只将文字放回新输入框，不自动发送。'
+                    : '只带回第一条消息的文字，不继承历史、排队消息或目标，不自动发送。'
                   : stopped
                     ? `保留已有记录和实际结束状态，不自动重试或启动目标。${later ? `后续 ${later} 轮只留在原会话。` : ''}`
                     : later
@@ -250,8 +252,14 @@ function Prompt({ s, id, side, anchor, close }) {
           <div className="tmr-info">
             <Icon kind="file" size={18} />
             <div>
-              <strong>保留工作区文件</strong>
-              <p>只回溯对话，不撤销文件或外部操作。</p>
+              <strong>
+                {plan.omitted ? `${plan.omitted} 个附件需重新添加` : '保留工作区文件'}
+              </strong>
+              <p>
+                {plan.omitted
+                  ? '附件仅留在原会话，不复制到草稿。工作区文件不会改变。'
+                  : '只回溯对话，不撤销文件或外部操作。'}
+              </p>
             </div>
           </div>
         </>
@@ -283,7 +291,13 @@ function Prompt({ s, id, side, anchor, close }) {
               '重新核对'
             ) : (
               <>
-                {draft ? '回溯并编辑' : stopped ? '创建并打开分支' : '回溯并继续'}
+                {draft
+                  ? plan.omitted
+                    ? '仅回填文字'
+                    : '回溯并编辑'
+                  : stopped
+                    ? '创建并打开分支'
+                    : '回溯并继续'}
                 <Icon kind="arrow" />
               </>
             )}
@@ -362,7 +376,7 @@ export function registerRewind(ctx, s, messages) {
   s.drafts = new Map()
   s.errors = {
     ...messages,
-    textOnly: '此消息包含附件、多条输入或无法完整读取，不能作为纯文本放回。可从上一条回复继续。',
+    textOnly: '没有可单独回填的文字，或消息包含多条输入、未知内容或读取不完整。',
     partial: '已创建，但工作区或历史尚未核实。请先核对以下会话，不要重复创建。',
   }
   ctx.effect(() => {

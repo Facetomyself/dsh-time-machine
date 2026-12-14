@@ -55,8 +55,9 @@ async function withStore({ Context, plugin }, root, run) {
 
 function appendTurn(session, llm, turn, mode = 'completed') {
   const auto = mode === 'auto'
+  const first = mode === 'first-file'
   const reason =
-    mode === 'error'
+    mode === 'error' || first
       ? { kind: 'error', error: { code: 'UNKNOWN', message: 'Fixture interrupted' } }
       : auto || mode === 'aborted' || mode === 'empty'
         ? { kind: 'aborted', reason: { kind: 'legacy' } }
@@ -82,7 +83,17 @@ function appendTurn(session, llm, turn, mode = 'completed') {
     source: auto
       ? { kind: 'goal', goalId: 'demo-goal', revision: 1, round: 1 }
       : { kind: 'user', rpcId: `fixture-${turn}` },
-    content: [{ type: 'text', text: `Question ${turn}` }],
+    content: [
+      ...(first
+        ? [
+            {
+              type: 'file',
+              attachment: { attachmentId: 'b'.repeat(64), name: 'sample.md', bytes: 5 },
+            },
+          ]
+        : []),
+      { type: 'text', text: `Question ${turn}` },
+    ],
   })
   const block = { type: 'text', text: `Answer ${turn}` }
   const message = llm.createAssistantMessage({
@@ -114,6 +125,21 @@ function appendTurn(session, llm, turn, mode = 'completed') {
       { turn, step, message, stream: stream.snapshot() },
       { surfaceOp: 'append' },
     ),
+    ...(first
+      ? [
+          goalEvent(false),
+          session.append('agent/inbox/spliced', {
+            target: 'next-step',
+            start: 0,
+            inserted: [
+              llm.createUserMessage({
+                source: { kind: 'user', rpcId: 'queued' },
+                content: [{ type: 'text', text: 'fixture queue' }],
+              }),
+            ],
+          }),
+        ]
+      : []),
     session.append('step/end', { turn, step }),
     ...(auto ? [goalEvent(true)] : []),
     session.append('turn/end', { turn, reason }),
