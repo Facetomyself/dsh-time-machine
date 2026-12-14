@@ -95,7 +95,9 @@ export async function verify(s, source, child, signal, timeout = 5000) {
     if (
       log.cut !== source.point.end + 1 ||
       last?.end !== source.point.end ||
-      last.reason !== 'completed' ||
+      last.reason !== source.point.reason ||
+      last.turn !== source.point.turn ||
+      restriction(log, last) !== null ||
       log.open ||
       log.pending ||
       log.jobs ||

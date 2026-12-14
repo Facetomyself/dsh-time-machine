@@ -34,6 +34,7 @@ function summarize(e) {
       return {
         ...item,
         human,
+        automatic: d.source?.kind === 'goal',
         text,
         rpc: human && !d.source.principal ? d.source.rpcId : undefined,
         foreign: !!d.source?.principal,
@@ -97,9 +98,10 @@ function fold(events, id) {
         current = { turn: e.turn, start: i, time: e.time, human: false, text: '', tools: 0 }
         break
       case 'user/message':
+        if (current && e.automatic) current.automatic = true
+        if (current && e.foreign) current.foreign = true
         if (current && e.human) {
           current.inputs = (current.inputs ?? 0) + 1
-          if (e.foreign) current.foreign = true
         }
         if (current && e.human && !current.human) {
           current.rpc = e.rpc
@@ -252,11 +254,34 @@ export function membership(services, id) {
   return { group, row, archived, issue }
 }
 
+// A durable ending and a successful answer are different facts. Keep the
+// original reason (also checked on the new branch); never synthesize a turn end.
+const endings = new Map([
+  ['completed', '完成'],
+  ['aborted', '已停止'],
+  ['error', '出错'],
+  ['interrupted', '中断'],
+])
+export const endingLabel = (reason) =>
+  endings.get(reason) ??
+  (reason === 'blocked' ? '阻塞' : reason === 'forked' ? '分支收尾' : '未知状态')
+export const supportedEnd = (reason) => endings.has(reason)
+export const canEdit = (point) =>
+  !!point?.human && point.inputs === 1 && !point.foreign && supportedEnd(point.reason)
+
 export function restriction(log, point) {
-  if (!point || !log.turns.includes(point) || !point.human || point.reason !== 'completed')
-    return 'boundary'
   if (log.open || log.jobs || log.tasks || log.approvals || log.pending) return 'busy'
+  if (!point || !log.turns.includes(point)) return 'boundary'
+  if (point.foreign) return 'foreign'
+  if (point.reason === 'blocked') return 'blocked'
+  if (!supportedEnd(point.reason)) return 'ending'
+  if (!point.human && !point.automatic) return 'origin'
   if (point.jobs || point.tasks || point.approvals || point.pending) return 'pending'
-  if (log.goalSeq > point.end || !['none', 'complete', 'paused'].includes(log.phase)) return 'goal'
+  if (
+    log.goalSeq > point.end ||
+    !['none', 'complete', 'paused'].includes(log.phase) ||
+    point.phase !== log.phase
+  )
+    return 'goal'
   return null
 }

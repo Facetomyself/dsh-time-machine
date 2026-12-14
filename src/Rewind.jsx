@@ -9,7 +9,7 @@ import React, {
 import { createPortal } from 'react-dom'
 import { preview, fillDraft, userKey } from './rewind.js'
 import { branch, startEmpty, verify } from './actions.js'
-import { membership } from './history.js'
+import { membership, endingLabel, supportedEnd } from './history.js'
 import css from './rewind.css'
 
 function Icon({ kind = 'clock', size = 16 }) {
@@ -177,6 +177,7 @@ function Prompt({ s, id, side, anchor, close }) {
   const message = s.errors[err] ?? s.errors.read
   const canVerify = receipt && !receipt.verified && plan?.source.point
   const later = plan?.later
+  const stopped = plan && plan.anchor.reason !== 'completed'
   return createPortal(
     <dialog
       className="tmr-dialog"
@@ -192,7 +193,9 @@ function Prompt({ s, id, side, anchor, close }) {
         <span className="tmr-emblem">
           <Icon size={20} />
         </span>
-        <h2 id={title}>{draft ? '回到发送前？' : '从这条回复继续？'}</h2>
+        <h2 id={title}>
+          {draft ? '回到发送前？' : stopped ? '保留到这一轮？' : '从这条回复继续？'}
+        </h2>
         <button
           type="button"
           aria-label="关闭"
@@ -213,11 +216,13 @@ function Prompt({ s, id, side, anchor, close }) {
         <>
           <div className="tmr-context">
             <div className="tmr-caption">
-              <b>第 {plan.anchor.turn} 轮</b>
+              <b>
+                第 {plan.anchor.turn} 轮 · {endingLabel(plan.anchor.reason)}
+              </b>
               <span>{plan.label}</span>
             </div>
             <div className="tmr-excerpt" dir="auto">
-              {plan.anchor.text || '附件或空文本'}
+              {plan.anchor.text || (plan.anchor.human ? '附件或空文本' : '目标自动回合')}
             </div>
           </div>
           <div className="tmr-info">
@@ -228,14 +233,16 @@ function Prompt({ s, id, side, anchor, close }) {
                   ? plan.source.point
                     ? `保留到第 ${plan.source.point.turn} 轮`
                     : '在同一工作区开启空白会话'
-                  : `保留到第 ${plan.anchor.turn} 轮的回复`}
+                  : `保留到第 ${plan.anchor.turn} 轮末尾`}
               </strong>
               <p>
                 {draft
                   ? '原对话完整保留，这条消息将放回新输入框，不自动发送。'
-                  : later
-                    ? `后续 ${later} 轮只留在原会话。`
-                    : '新分支从当前回合末尾开始。'}
+                  : stopped
+                    ? `保留已有记录和实际结束状态，不自动重试或启动目标。${later ? `后续 ${later} 轮只留在原会话。` : ''}`
+                    : later
+                      ? `后续 ${later} 轮只留在原会话。`
+                      : '新分支从当前回合末尾开始。'}
                 {draft && later > 1 ? `本轮及之后共 ${later} 轮仍在原会话。` : ''}
               </p>
             </div>
@@ -276,7 +283,7 @@ function Prompt({ s, id, side, anchor, close }) {
               '重新核对'
             ) : (
               <>
-                {draft ? '回溯并编辑' : '回溯并继续'}
+                {draft ? '回溯并编辑' : stopped ? '创建并打开分支' : '回溯并继续'}
                 <Icon kind="arrow" />
               </>
             )}
@@ -333,6 +340,23 @@ function Action({ s, id, side, anchor }) {
     </>
   )
 }
+function Tail({ s, id, anchor, reason }) {
+  const [open, toggle] = useState(false)
+  return (
+    <div className="tmr-tail">
+      <button
+        type="button"
+        className="tmr-back"
+        aria-haspopup="dialog"
+        onClick={() => toggle(true)}
+      >
+        <Icon size={16} />
+        {endingLabel(reason)} · 从此轮末尾分支
+      </button>
+      {open && <Prompt s={s} id={id} side="tail" anchor={anchor} close={() => toggle(false)} />}
+    </div>
+  )
+}
 export function registerRewind(ctx, s, messages) {
   s.recent = new Map()
   s.drafts = new Map()
@@ -365,6 +389,26 @@ export function registerRewind(ctx, s, messages) {
   slot('conversation.chat.assistant-actions', { order: 15 }, ({ messageId, sourceId }) => (
     <Action key={messageId} side="assistant" id={sourceId} s={s} anchor={messageId} />
   ))
+  slot('conversation.chat.turnTail', { order: 25 }, ({ turn, sourceId }) => {
+    const end = turn?.end,
+      kind = end?.data?.reason?.kind
+    if (
+      turn?.status !== 'closed' ||
+      !supportedEnd(kind) ||
+      kind === 'completed' ||
+      !Number.isSafeInteger(end.seq)
+    )
+      return null
+    return (
+      <Tail
+        key={`${sourceId}:${end.seq}`}
+        s={s}
+        id={sourceId}
+        anchor={`${turn.turn}:${end.seq}`}
+        reason={kind}
+      />
+    )
+  })
   slot('conversation.input.overlay', { order: 20 }, ({ sourceId }) => (
     <Return key={sourceId} s={s} id={sourceId} blank />
   ))

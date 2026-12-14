@@ -53,10 +53,35 @@ async function withStore({ Context, plugin }, root, run) {
   }
 }
 
-function appendTurn(session, llm, turn) {
+function appendTurn(session, llm, turn, mode = 'completed') {
+  const auto = mode === 'auto'
+  const reason =
+    mode === 'error'
+      ? { kind: 'error', error: { code: 'UNKNOWN', message: 'Fixture interrupted' } }
+      : auto || mode === 'aborted' || mode === 'empty'
+        ? { kind: 'aborted', reason: { kind: 'legacy' } }
+        : { kind: mode }
+  const goalEvent = (paused) =>
+    session.append('goal/change', {
+      kind: 'goal/change',
+      version: 1,
+      operation: paused ? 'pause' : 'create',
+      roundsStarted: paused ? 1 : 0,
+      createdAt: 100,
+      updatedAt: paused ? 200 : 100,
+      goal: {
+        id: 'demo-goal',
+        revision: paused ? 2 : 1,
+        phase: paused ? 'paused' : 'active',
+        objective: 'Sort sample notes',
+        maxGoalRounds: 5,
+      },
+    })
   const step = 1
   const user = llm.createUserMessage({
-    source: { kind: 'user', rpcId: `fixture-${turn}` },
+    source: auto
+      ? { kind: 'goal', goalId: 'demo-goal', revision: 1, round: 1 }
+      : { kind: 'user', rpcId: `fixture-${turn}` },
     content: [{ type: 'text', text: `Question ${turn}` }],
   })
   const block = { type: 'text', text: `Answer ${turn}` }
@@ -67,10 +92,18 @@ function appendTurn(session, llm, turn) {
   const stream = new llm.AssistantStreamAccumulator()
   const push = (chunk) => stream.push({ time: Date.now(), chunk })
   const events = [
+    ...(auto ? [goalEvent(false)] : []),
     session.append('turn/start', { turn }),
     session.append('step/start', { turn, step }),
     session.append('user/message', user, { surfaceOp: 'append' }),
   ]
+  if (mode === 'empty') {
+    events.push(
+      session.append('step/end', { turn, step }),
+      session.append('turn/end', { turn, reason }),
+    )
+    return events
+  }
   push({ type: 'block-start', index: 0, blockType: 'text' })
   push({ type: 'text-delta', index: 0, text: block.text })
   push({ type: 'block-end', index: 0, block })
@@ -82,7 +115,8 @@ function appendTurn(session, llm, turn) {
       { surfaceOp: 'append' },
     ),
     session.append('step/end', { turn, step }),
-    session.append('turn/end', { turn, reason: { kind: 'completed' } }),
+    ...(auto ? [goalEvent(true)] : []),
+    session.append('turn/end', { turn, reason }),
   )
   return events
 }

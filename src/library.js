@@ -1,3 +1,4 @@
+import { canEdit } from './history.js'
 // A local index, never a second conversation log. One entry per key avoids
 // overwriting changes from other tabs. The host remains authoritative for access.
 const prefix = 'dsh-time-machine/1/'
@@ -189,7 +190,7 @@ export function readAudit(data, id) {
 }
 
 export async function editableText(api, id, point, signal) {
-  if (!point.human || point.reason !== 'completed') throw Error()
+  if (!canEdit(point)) throw Error()
   let beforeSeq = point.end + 1
   const messages = []
   for (let page = 0; page < 128; page++) {
@@ -205,7 +206,10 @@ export async function editableText(api, id, point, signal) {
     if (!r.ok || r.value.cursor !== point.end || !r.value.records?.length) throw Error()
     for (const { event: e } of [...r.value.records].reverse()) {
       if (e.seq !== --beforeSeq || e.seq < point.start) throw Error()
-      if (e.type === 'user/message' && e.data.source?.kind === 'user') messages.push(e.data.content)
+      if (e.type === 'user/message' && e.data.source?.kind === 'user') {
+        if (e.data.source.principal || e.data.source.rpcId !== point.rpc) throw Error()
+        messages.push(e.data.content)
+      }
       if (e.seq === point.start) {
         if (
           e.type !== 'turn/start' ||

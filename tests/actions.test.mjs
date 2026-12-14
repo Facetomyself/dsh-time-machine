@@ -41,14 +41,14 @@ test('read failures do not leak remote error text', async () => {
   s.api.page = async () => ({ ok: false, error: { message: 'hidden' } })
   await assert.rejects(history(s.api, 'a', signal), { message: 'read' })
 })
-test('only a completed human turn is eligible', () => {
+test('closed goal and failed human turns are eligible when idle', () => {
   const { journal } = sample()
   journal.a[1].data.source.kind = 'goal'
   journal.a[9].data.reason.kind = 'error'
   const log = timeline(journal.a)
   assert.deepEqual(
     log.turns.map((t) => restriction(log, t)),
-    ['boundary', 'boundary', null],
+    [null, null, null],
   )
 })
 test('queued items at an old cut survive even when drained today', () => {

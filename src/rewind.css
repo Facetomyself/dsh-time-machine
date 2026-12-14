@@ -1,4 +1,4 @@
-:is(.tmr-dialog, .tmr-backwrap, .tmr-icon) {
+:is(.tmr-dialog, .tmr-backwrap, .tmr-icon, .tmr-tail) {
   --rw-bg: var(--dsw-alias-bg-base, Canvas);
   --rw-ink: var(--dsw-alias-label-primary, CanvasText);
   --rw-label: var(--dsw-alias-label-secondary, color-mix(in srgb, var(--rw-ink) 72%, transparent));
@@ -329,4 +329,14 @@ dialog.tmr-dialog {
     visibility: visible;
     pointer-events: auto;
   }
+}
+
+.tmr-tail {
+  padding-block: 4px;
+  display: flex;
+  align-items: center;
+}
+.tmr-tail .tmr-back {
+  white-space: normal;
+  text-align: start;
 }

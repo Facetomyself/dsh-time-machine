@@ -172,7 +172,12 @@ try {
     source: { kind: 'user' },
     messageSeqs: [],
   })
-  const events = [title, ...appendTurn(original, host.llm, 1), ...appendTurn(original, host.llm, 2)]
+  const scenario = process.env.TM_STOPPED
+  const events = [
+    title,
+    ...appendTurn(original, host.llm, 1),
+    ...appendTurn(original, host.llm, 2, scenario),
+  ]
   await withStore(host, root, (db) => persist(db, original, events))
   const backup = join(temp, 'audit')
   await mkdir(backup, { mode: 0o700 })
@@ -211,7 +216,74 @@ try {
   assert.equal(audit.ok, true)
   assert.equal(audit.turns, 2)
   browser = await chromium.launch({ executablePath: exe, headless: true, chromiumSandbox: true })
-  if (process.env.TM_INLINE === '1') {
+  if (scenario) {
+    await open(true)
+    await page.getByText('Question 1', { exact: true }).first().waitFor()
+    console.log('stopped scenario', scenario, 'tails', await page.locator('.tmr-tail').count())
+    const modal = page.locator('.tmr-dialog[open]')
+    if (scenario !== 'auto') {
+      await page.getByText('Question 2', { exact: true }).first().hover()
+      await page.locator('[data-tmr=user]').nth(1).click()
+      await modal.getByRole('button', { name: '回溯并编辑' }).click()
+      await page.locator('.tmr-back').first().waitFor()
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('[contenteditable=true],textarea')].some(
+          (e) => (e.value || e.innerText || '').trim() === 'Question 2',
+        ),
+      )
+      await page.locator('button.tmr-back').first().click()
+    }
+    const tail = page.locator('.tmr-tail button').last()
+    await tail.click()
+    await modal.getByRole('button', { name: '创建并打开分支' }).waitFor()
+    assert((await modal.innerText()).includes('不自动重试'))
+    await modal.getByRole('button', { name: '创建并打开分支' }).click()
+    await page.locator('button.tmr-back').first().waitFor()
+    await page.getByText('时光机', { exact: true }).first().click()
+    const panel = page.locator('.tm-view')
+    await panel.locator('nav button').nth(1).waitFor()
+    assert(await panel.getByRole('button', { name: '从此处创建分支' }).isEnabled())
+    if (scenario === 'auto') assert((await panel.innerText()).includes('暂停'))
+    await browser.close()
+    browser = null
+    await stop()
+    await withStore(host, root, async (db) => {
+      let copies = 0,
+        short = 0,
+        originals = 0
+      for (const { header } of await db.list()) {
+        const handle = await db.open(header.id, 'read')
+        try {
+          const rows = (await handle.read()).events,
+            ends = rows.filter((e) => e.type === 'turn/end')
+          if (!ends.length) continue
+          if (ends.length === 1) {
+            short++
+            continue
+          }
+          assert.equal(ends.length, 2)
+          assert.deepEqual(ends.at(-1).data.reason, events.at(-1).data.reason)
+          assert.equal(rows.filter((e) => e.type === 'user/message').length, 2)
+          if (scenario === 'auto')
+            assert.deepEqual(
+              rows.filter((e) => e.type === 'goal/change').map((e) => e.data.goal.phase),
+              ['active', 'paused'],
+            )
+          if (header.id === source) originals++
+          else {
+            copies++
+            assert.equal(handle.inheritedEventCount, events.length)
+          }
+        } finally {
+          await handle.close()
+        }
+      }
+      assert.equal(originals, 1)
+      assert.equal(copies, 1)
+      assert.equal(short, scenario === 'auto' ? 0 : 1)
+    })
+    console.log('PASS: preserved ending and inherited history after cold read', scenario)
+  } else if (process.env.TM_INLINE === '1') {
     await open(true)
     const user = page.locator('[data-tmr=user]'),
       reply = page.locator('[data-tmr=assistant]')

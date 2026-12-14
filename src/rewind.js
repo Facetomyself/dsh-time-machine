@@ -1,4 +1,4 @@
-import { history, membership, Problem, restriction } from './history.js'
+import { history, membership, Problem, restriction, canEdit } from './history.js'
 import { editableText } from './library.js'
 
 // Anchor to the durable RPC / final reply id. Never use a visible row index,
@@ -6,16 +6,25 @@ import { editableText } from './library.js'
 export async function preview(s, id, side, key, signal) {
   const { group, row, issue } = membership(s, id)
   if (issue) throw new Problem(issue)
-  if (!['user', 'assistant'].includes(side) || typeof key !== 'string' || !key)
+  if (!['user', 'assistant', 'tail'].includes(side) || typeof key !== 'string' || !key)
     throw new Problem('boundary')
   const log = await history(s.api, id, signal)
   const before = side === 'user'
-  const matches = log.turns.filter((p) => (before ? p.rpc : p.reply) === key)
+  if (log.open) throw new Problem('busy')
+  const matches = log.turns.filter(
+    (p) => (before ? p.rpc : side === 'tail' ? `${p.turn}:${p.end}` : p.reply) === key,
+  )
   const anchor = matches[0]
-  if (matches.length !== 1 || anchor.inputs !== 1 || anchor.foreign) throw new Problem('boundary')
+  if (matches.length !== 1) throw new Problem('boundary')
+  if (anchor.foreign) throw new Problem('foreign')
+  if (before && anchor.inputs !== 1) throw new Problem('textOnly')
   const index = log.turns.indexOf(anchor)
   const point = before ? log.turns[index - 1] : anchor
-  const problem = restriction(log, anchor) || (point && restriction(log, point))
+  // A draft comes from the clicked turn, but the inherited prefix ends
+  // immediately before it. Do not demand a successful response to the draft.
+  if (before && !canEdit(anchor))
+    throw new Problem(anchor.reason === 'blocked' ? 'blocked' : 'ending')
+  const problem = restriction(log, point ?? anchor)
   if (problem) throw new Problem(problem)
   if (!point && log.goalSeq >= 0) throw new Problem('goal')
   const source = { id, owner: group.workspaceId, cwd: row.cwd, point, log }

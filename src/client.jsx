@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { history, membership, restriction, Problem } from './history.js'
+import { history, membership, restriction, Problem, canEdit, endingLabel } from './history.js'
 import { archiveSource, branch, verify } from './actions.js'
 import css from './style.css'
 import { createLibrary, checkpointPoints } from './library.js'
@@ -26,9 +26,13 @@ const messages = {
   unsupported: '空会话、子代理或待迁移记录仅供查看。',
   archived: '此会话已归档。',
   group: '未核实工作区归属。请先确认侧栏分组，暂不创建分支。',
-  busy: '会话有运行中的工作、未结任务或待处理输入。请先在原会话处理。',
+  busy: '会话尚未空闲。请先停止正在执行的回合，确认任务、队列和审批已处理，再重试。',
   pending: '这一轮结束时仍有待处理的工作，不能作为安全分支点。',
-  boundary: '仅支持从已正常结束的用户回合创建分支。',
+  boundary: '无法唯一定位这条消息。请在时间线核对回合。',
+  ending: '这不是宿主支持的回合结束记录。请核对时间线。',
+  origin: '此记录不属于用户或目标回合，不能作为分支点。',
+  foreign: '不能从其他参与者的输入回溯。',
+  blocked: '此轮已阻塞，仅可查看。',
   goal: '目标正在运行、已阻塞或在选定回合后发生变化。此位置只读。',
   changed: '会话或工作区已经变化。请刷新时间线后重新核对。',
   uncertain: '没有拿到可靠回执。请先在侧栏核对是否已创建，勿直接重复操作。',
@@ -36,14 +40,6 @@ const messages = {
   open: '无法切换会话。请在侧栏核对分支 ID。',
 }
 const phases = { active: '进行中', paused: '暂停', blocked: '阻塞', complete: '已完成', none: '无' }
-const reasons = {
-  completed: '完成',
-  error: '出错',
-  aborted: '取消',
-  blocked: '阻塞',
-  interrupted: '中断',
-  forked: '分支收尾',
-}
 const label = (point) => point.text || (point.human ? '附件或空文本' : '自动回合')
 const when = (ms) =>
   Number.isFinite(ms)
@@ -357,10 +353,13 @@ function Browser({ s, id }) {
                 <article>
                   <div className="tm-row">
                     <h3>第 {point.turn} 轮结束后</h3>
-                    <span className="tm-badge">{reasons[point.reason] || '其他'}</span>
+                    <span className="tm-badge">{endingLabel(point.reason)}</span>
                   </div>
+                  {point.reason !== 'completed' && (
+                    <p className="tm-note">将保留本轮已有记录和实际结束状态，不自动重试。</p>
+                  )}
                   <p className="tm-preview">{label(point)}</p>
-                  {point.human && point.reason === 'completed' && (
+                  {canEdit(point) && (
                     <Draft key={point.end} s={s} id={id} point={point} disabled={busy || !!hold} />
                   )}
                   <Bookmark
@@ -416,7 +415,7 @@ function Browser({ s, id }) {
         <p>
           {confirm === 'archive'
             ? '原会话将从默认列表隐藏并取消置顶，可从归档恢复。不会强制停止任务。'
-            : `将在「${group?.title || group?.path}」创建新会话。后续 ${later} 轮仅保留在原会话。不恢复文件，也不启动目标。`}
+            : `将在「${group?.title || group?.path}」创建新会话。本轮状态「${endingLabel(point?.reason)}」原样保留。后续 ${later} 轮仅留在原会话。不恢复文件，也不启动目标。`}
         </p>
         <div className="tm-actions">
           <button autoFocus onClick={() => setConfirm(null)}>
