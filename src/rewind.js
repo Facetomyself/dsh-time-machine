@@ -36,11 +36,12 @@ export async function preview(s, id, side, key, signal) {
   }
   if (before) {
     try {
-      const { text, omitted } = await readDraft(s.api, id, anchor, signal)
+      const { text, files } = await readDraft(s.api, id, anchor, signal)
       plan.draft = text
-      plan.omitted = omitted
-    } catch {
+      plan.files = files
+    } catch (e) {
       signal.throwIfAborted()
+      if (e instanceof Problem) throw e
       throw new Problem('textOnly')
     }
   }
@@ -50,10 +51,10 @@ export async function preview(s, id, side, key, signal) {
 
 // Called only after opening a verified destination. Do not replace existing
 // drafts, claim states, chips, attachments or any pending input. No submit path.
-export function fillDraft(input, text) {
+export function fillDraft(input, text, files = [], conversation, id) {
   const state = input?.state.getSnapshot()
   if (
-    !text ||
+    (!text && !files.length) ||
     !state ||
     state.phase !== 'plain' ||
     state.draft !== '' ||
@@ -62,8 +63,33 @@ export function fillDraft(input, text) {
     state.queue?.length !== 0
   )
     return false
-  input.setDraft(text)
-  if (input.state.getSnapshot().draft !== text) return false
+  const created = []
+  let attached = false
+  try {
+    for (const file of files) {
+      const drafts = conversation.createDrafts(id, [file], true)
+      created.push(...drafts)
+      if (drafts.length !== 1) throw Error()
+    }
+    const ids = created.map((item) => item.id)
+    if (ids.length) {
+      if (!input.addAttachments(ids)) throw Error()
+      attached = true
+    }
+    if (text) input.setDraft(text)
+    const next = input.state.getSnapshot()
+    if (
+      next.draft !== text ||
+      next.attachmentIds.length !== ids.length ||
+      !ids.every((v, i) => v === next.attachmentIds[i])
+    )
+      throw Error()
+  } catch {
+    if (attached) for (const item of created) input.removeAttachment(item.id)
+    if (created.length) conversation.releaseDraftAttachments(created)
+    if (text && input.state.getSnapshot().draft === text) input.setDraft('')
+    return false
+  }
   input.focus?.()
   return true
 }

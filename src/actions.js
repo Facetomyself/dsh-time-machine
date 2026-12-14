@@ -157,7 +157,7 @@ export function startEmpty(s, plan, signal) {
       !plan.before ||
       source.point !== undefined ||
       typeof plan.draft !== 'string' ||
-      !plan.draft.trim()
+      (!plan.draft.trim() && !plan.files?.length)
     )
       throw new Problem('boundary')
     const issue = emptyRestriction(source.log, anchor)

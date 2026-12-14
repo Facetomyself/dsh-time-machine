@@ -40,7 +40,7 @@ test('stale, busy, mixed input and blocked goals cannot generate interactive rew
   f.add('session/title')
   await assert.rejects(branch(s, p.source, signal), /changed/)
   journal.a[6].data.content.push({ type: 'file' })
-  await assert.rejects(preview(s, 'a', 'user', 'req1', signal), /textOnly/)
+  await assert.rejects(preview(s, 'a', 'user', 'req1', signal), /attachmentInvalid/)
   f.add('goal/change', { goal: { phase: 'blocked' } })
   await assert.rejects(preview(s, 'a', 'assistant', 'msg1', signal), /goal/)
   f.add('turn/start', { turn: 4 })

@@ -1,3 +1,4 @@
+import { restoreFiles } from './attachments.js'
 import React, {
   useEffect,
   useLayoutEffect,
@@ -55,10 +56,11 @@ function Return({ s, id, blank = false }) {
     clearTimeout(pending.timer)
     try {
       const scope = s.sessions.scope(id)
-      const input = scope?.get('conversation')?.input.for(scope)
-      if (fillDraft(input, pending.text)) return
+      const conversation = scope?.get('conversation')
+      const input = conversation?.input.for(scope)
+      if (fillDraft(input, pending.text, pending.files, conversation, id)) return
     } catch {}
-    setNote('未填入草稿，原消息仍在原会话。')
+    setNote('草稿未写入。请保留现有输入，返回原会话重试。')
   }, [id, s, blank, isEmpty])
   if (!link || blank !== isEmpty) return null
   const back = () => {
@@ -124,10 +126,16 @@ function Prompt({ s, id, side, anchor, close }) {
       })
     return () => ac.abort()
   }, [id, side, anchor, s])
+  const [withFiles, include] = useState(true),
+    [reading, setReading] = useState(false)
+  const taking = !!plan?.files?.length && withFiles
   const loading = !plan && !err
   const draft = side === 'user'
   const dismiss = () => {
-    if (!lock.current) close()
+    if (!lock.current || reading) {
+      life.current?.abort()
+      close()
+    }
   }
   const run = async () => {
     if (lock.current || !plan) return
@@ -138,6 +146,19 @@ function Prompt({ s, id, side, anchor, close }) {
       ac = life.current,
       signal = AbortSignal.any([ac.signal, AbortSignal.timeout(45000)])
     try {
+      let files = []
+      if (taking) {
+        setReading(true)
+        try {
+          files = await restoreFiles(id, plan.files, signal)
+        } catch (e) {
+          fail(s.errors[e.code] ? e.code : 'exportFailed')
+          return
+        } finally {
+          setReading(false)
+        }
+        signal.throwIfAborted()
+      }
       const result = receipt
         ? await verify(s, source, receipt.child, signal)
         : source.point
@@ -156,9 +177,9 @@ function Prompt({ s, id, side, anchor, close }) {
         fail('open')
         return
       }
-      if (plan.draft) {
+      if (plan.draft || files.length) {
         const timer = setTimeout(() => s.drafts.delete(child), 15000)
-        s.drafts.set(child, { text: plan.draft, timer })
+        s.drafts.set(child, { text: plan.draft, files, timer })
       }
       try {
         await s.ui.openSession(child)
@@ -174,7 +195,14 @@ function Prompt({ s, id, side, anchor, close }) {
       work(false)
     }
   }
-  const message = s.errors[err] ?? s.errors.read
+  const message = Object.hasOwn(s.errors, err) ? s.errors[err] : s.errors.read
+  const retryRead = [
+    'archiveInvalid',
+    'exportFailed',
+    'integrity',
+    'missingFile',
+    'tooLarge',
+  ].includes(err)
   const canVerify = receipt && !receipt.verified && plan?.source.point
   const later = plan?.later
   const stopped = plan && plan.anchor.reason !== 'completed'
@@ -199,7 +227,7 @@ function Prompt({ s, id, side, anchor, close }) {
         <button
           type="button"
           aria-label="关闭"
-          disabled={busy}
+          disabled={busy && !reading}
           onClick={dismiss}
           className="tmr-icon"
         >
@@ -238,8 +266,8 @@ function Prompt({ s, id, side, anchor, close }) {
               <p>
                 {draft
                   ? plan.source.point
-                    ? '原对话完整保留，只将文字放回新输入框，不自动发送。'
-                    : '只带回第一条消息的文字，不继承历史、排队消息或目标，不自动发送。'
+                    ? '保留原对话，恢复草稿后由你决定是否发送。'
+                    : '恢复首条消息的草稿，不继承历史、排队消息或目标，不自动发送。'
                   : stopped
                     ? `保留已有记录和实际结束状态，不自动重试或启动目标。${later ? `后续 ${later} 轮只留在原会话。` : ''}`
                     : later
@@ -252,16 +280,38 @@ function Prompt({ s, id, side, anchor, close }) {
           <div className="tmr-info">
             <Icon kind="file" size={18} />
             <div>
-              <strong>
-                {plan.omitted ? `${plan.omitted} 个附件需重新添加` : '保留工作区文件'}
-              </strong>
-              <p>
-                {plan.omitted
-                  ? '附件仅留在原会话，不复制到草稿。工作区文件不会改变。'
-                  : '只回溯对话，不撤销文件或外部操作。'}
-              </p>
+              <strong>工作区文件保持不变</strong>
+              {taking && (
+                <p>确认后读取本站当前会话的完整导出包，在浏览器内核验附件，再交给新输入框上传。</p>
+              )}
             </div>
           </div>
+          {plan.files?.length > 0 && (
+            <section className="tmr-files">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={withFiles}
+                  disabled={busy || !plan.draft.trim()}
+                  onChange={(e) => {
+                    include(e.target.checked)
+                    if (retryRead) fail('')
+                  }}
+                />
+                带回全部附件（{plan.files.length}）
+              </label>
+              <ul>
+                {plan.files.map((file, i) => (
+                  <li key={i}>
+                    <Icon kind="file" />
+                    <bdi>{file.name}</bdi>
+                    <span>{file.bytes.toLocaleString()} B</span>
+                  </li>
+                ))}
+              </ul>
+              {!taking && <p role="status">仅回填文字，附件留在原会话。</p>}
+            </section>
+          )}
         </>
       )}
       {err && (
@@ -271,10 +321,10 @@ function Prompt({ s, id, side, anchor, close }) {
         </div>
       )}
       <footer>
-        <button type="button" disabled={busy} data-cancel="" onClick={dismiss}>
+        <button type="button" disabled={busy && !reading} data-cancel="" onClick={dismiss}>
           {err ? '关闭预览' : '取消'}
         </button>
-        {plan && (!err || canVerify) && (
+        {plan && (!err || canVerify || retryRead) && (
           <button
             type="button"
             className="tmr-primary"
@@ -285,19 +335,23 @@ function Prompt({ s, id, side, anchor, close }) {
             {busy ? (
               <>
                 <i />
-                正在核验…
+                {reading ? '正在校验附件…' : '正在核验…'}
               </>
             ) : canVerify ? (
               '重新核对'
             ) : (
               <>
-                {draft
-                  ? plan.omitted
-                    ? '仅回填文字'
-                    : '回溯并编辑'
-                  : stopped
-                    ? '创建并打开分支'
-                    : '回溯并继续'}
+                {retryRead
+                  ? '重试读取'
+                  : draft
+                    ? plan.files?.length
+                      ? taking
+                        ? '带附件回溯'
+                        : '仅回填文字'
+                      : '回溯并编辑'
+                    : stopped
+                      ? '创建并打开分支'
+                      : '回溯并继续'}
                 <Icon kind="arrow" />
               </>
             )}
@@ -376,7 +430,13 @@ export function registerRewind(ctx, s, messages) {
   s.drafts = new Map()
   s.errors = {
     ...messages,
-    textOnly: '没有可单独回填的文字，或消息包含多条输入、未知内容或读取不完整。',
+    archiveInvalid: '导出包格式不完整或不受支持。请重试，未提交本次回溯。',
+    missingFile: '导出包中缺少所选附件。请确认原会话中的附件是否可用。',
+    integrity: '附件长度或内容校验失败，未带入草稿。',
+    tooLarge: '超出限制：最多 32 个附件、合计 64 MiB，本会话导出包最多 128 MiB。',
+    exportFailed: '无法读取本会话附件，请检查导出权限和连接后重试。',
+    textOnly: '当前消息含多条输入、未支持的内容或读取不完整，无法安全回填。',
+    attachmentInvalid: '附件信息不完整，无法核对原件。请在原会话检查附件。',
     partial: '已创建，但工作区或历史尚未核实。请先核对以下会话，不要重复创建。',
   }
   ctx.effect(() => {

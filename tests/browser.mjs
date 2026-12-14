@@ -172,11 +172,59 @@ try {
     source: { kind: 'user' },
     messageSeqs: [],
   })
+  const secondFile = process.env.TM_SECOND_FILE === '1'
   const firstFile = process.env.TM_FIRST_FILE === '1'
   const scenario = process.env.TM_STOPPED
+  const attachments = []
+  const expectedUploads = []
+  if (firstFile || secondFile) {
+    const zip = execFileSync('python3', [
+      '-c',
+      `import io,zipfile,sys
+b=io.BytesIO()
+with zipfile.ZipFile(b,'w') as z:z.writestr('notes.txt','example')
+sys.stdout.buffer.write(b.getvalue())`,
+    ])
+    const pixel = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    )
+    for (const [name, data, image] of [
+      ['sample.zip', zip, false],
+      ['pixel.png', pixel, true],
+      ['sample.zip', Buffer.concat([zip, Buffer.from('extra')]), false],
+    ]) {
+      const sha = createHash('sha256').update(data).digest('hex')
+      const ref = {
+        attachmentId: `sha256:${sha}`,
+        bytes: data.length,
+        name,
+        ...(image ? { width: 1, height: 1, mediaType: 'image/png' } : {}),
+      }
+      const path = join(
+        temp,
+        'attachments',
+        'v1',
+        image ? 'objects' : 'files',
+        sha.slice(0, 2),
+        sha,
+        ...(image ? [] : [name]),
+      )
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, data)
+      attachments.push({ type: image ? 'image' : 'file', attachment: ref })
+      expectedUploads.push([name, sha])
+    }
+  }
   const events = [
     title,
-    ...appendTurn(original, host.llm, 1, firstFile ? 'first-file' : 'completed'),
+    ...appendTurn(
+      original,
+      host.llm,
+      1,
+      firstFile ? 'first-file' : 'completed',
+      firstFile ? attachments : [],
+    ),
     ...(firstFile
       ? [
           original.append('agent/inbox/spliced', {
@@ -188,7 +236,7 @@ try {
           }),
         ]
       : []),
-    ...appendTurn(original, host.llm, 2, scenario),
+    ...appendTurn(original, host.llm, 2, scenario, secondFile ? attachments : []),
     ...(firstFile
       ? [
           original.append('goal/change', {
@@ -239,30 +287,118 @@ try {
   assert.equal(audit.ok, true)
   assert.equal(audit.turns, 2)
   browser = await chromium.launch({ executablePath: exe, headless: true, chromiumSandbox: true })
-  if (firstFile) {
+  if (firstFile || secondFile) {
     await open(true)
     const modal = page.locator('.tmr-dialog[open]')
+    const uploads = [],
+      responses = []
+    let exports = 0
+    const textOnly = process.env.TM_TEXT_ONLY === '1'
+    await page.route('**/api/session.export?*', (route) => {
+      const url = new URL(route.request().url())
+      assert.equal(url.searchParams.get('includeDescendants'), 'false')
+      assert.equal(url.searchParams.get('sessionId'), source)
+      exports++
+      return exports === 1 ? route.fulfill({ status: 503, body: 'offline' }) : route.continue()
+    })
+    page.on('request', (req) => {
+      if (req.url().includes('/api/session/uploadFileBinary?')) {
+        const url = new URL(req.url())
+        assert.notEqual(url.searchParams.get('sessionId'), source)
+        uploads.push([
+          url.searchParams.get('name'),
+          createHash('sha256').update(req.postDataBuffer()).digest('hex'),
+        ])
+      }
+    })
+    const done = Promise.withResolvers()
+    await page.route('**/api/session/uploadFileBinary?*', async (route) => {
+      try {
+        const response = await route.fetch({ maxRedirects: 0 })
+        const body = await response.json()
+        await route.fulfill({ response })
+        responses.push([response.status(), body.ok, Object.keys(body)])
+        if (responses.length === 3) done.resolve()
+      } catch (error) {
+        done.reject(error)
+      }
+    })
     const clickFirst = async () => {
-      await page.getByText('Question 1', { exact: true }).first().hover()
-      await page.locator('[data-tmr=user]').first().click()
-      await modal.getByText('1 个附件需重新添加', { exact: true }).waitFor()
-      assert((await modal.innerText()).includes('不继承历史'))
-      assert(!(await modal.innerText()).includes('sample.md'))
+      await page
+        .getByText(secondFile ? 'Question 2' : 'Question 1', { exact: true })
+        .first()
+        .hover()
+      await page
+        .locator('[data-tmr=user]')
+        .nth(secondFile ? 1 : 0)
+        .click()
+      await modal.getByText('带回全部附件（3）', { exact: true }).waitFor()
+      assert(await modal.getByRole('checkbox').isChecked())
+      assert.deepEqual(
+        await modal.locator('bdi').allTextContents(),
+        expectedUploads.map((x) => x[0]),
+      )
+      assert((await modal.innerText()).includes(secondFile ? '保留到第 1 轮' : '不继承历史'))
+      if (process.env.TM_SCREENSHOT === '1')
+        await modal.screenshot({ path: 'assets/attachments.png', animations: 'disabled' })
+      await modal.getByRole('checkbox').uncheck()
+      await modal.getByRole('button', { name: '仅回填文字' }).waitFor()
+      await modal.getByRole('checkbox').check()
     }
     await clickFirst()
     await page.keyboard.press('Escape')
     await modal.waitFor({ state: 'detached' })
     await clickFirst()
-    await modal.getByRole('button', { name: '仅回填文字' }).click()
+    assert.equal(exports, 0)
+    if (textOnly) {
+      await modal.getByRole('checkbox').uncheck()
+      assert(!(await modal.innerText()).includes('完整导出包'))
+      await modal.getByRole('button', { name: '仅回填文字' }).click()
+    } else {
+      if (process.env.TM_SCREENSHOT === '1')
+        await modal.screenshot({ path: 'assets/attachments.png', animations: 'disabled' })
+      await modal.getByRole('button', { name: '带附件回溯' }).click()
+      await modal.getByRole('button', { name: '重试读取' }).waitFor()
+      assert.equal(uploads.length, 0)
+      assert.equal(exports, 1)
+      await modal.getByRole('button', { name: '重试读取' }).click()
+    }
     await page.locator('button.tmr-back').first().waitFor()
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll('[contenteditable=true],textarea')].some(
-        (e) => (e.value || e.innerText || '').trim() === 'Question 1',
-      ),
+    await page.waitForFunction(
+      (text) =>
+        [...document.querySelectorAll('[contenteditable=true],textarea')].some(
+          (e) => (e.value || e.innerText || '').trim() === text,
+        ),
+      secondFile ? 'Question 2' : 'Question 1',
     )
-    assert(
-      !/sample\.md|fixture queue|Answer 1|Answer 2/.test(await page.locator('body').innerText()),
-    )
+    if (textOnly) {
+      assert.equal(exports, 0)
+      assert.equal(uploads.length, 0)
+      assert.equal(await page.getByText('sample.zip', { exact: true }).count(), 0)
+      console.log('PASS: explicit text-only confirmation skips all export and upload requests')
+    } else {
+      await page.getByText('sample.zip', { exact: true }).first().waitFor()
+      assert(!/fixture queue|Answer 2/.test(await page.locator('body').innerText()))
+      assert.equal((await page.locator('body').innerText()).includes('Answer 1'), secondFile)
+      await Promise.race([
+        done.promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(Error('upload timeout')), 15000).unref(),
+        ),
+      ])
+      console.log('upload checks', responses)
+      assert.deepEqual(uploads.slice().sort(), expectedUploads.slice().sort())
+      assert.equal(responses.length, 3)
+      for (const [status, ok] of responses) {
+        assert.equal(status, 200)
+        assert.equal(ok, true)
+      }
+      assert.equal(exports, 2)
+      console.log(
+        'PASS: preflight, retry, ZIP/image/duplicate names, exact upload bytes and host acceptance',
+      )
+      assert.equal(await page.getByText('sample.zip', { exact: true }).count(), 2)
+    }
     await page.locator('button.tmr-back').first().click()
     await page.getByText('Question 2', { exact: true }).first().waitFor()
     await browser.close()
@@ -271,7 +407,8 @@ try {
     await withStore(host, root, async (db) => {
       const all = await db.list()
       let originalSeen = false,
-        blanks = 0
+        blanks = 0,
+        branches = 0
       for (const { header } of all) {
         const handle = await db.open(header.id, 'read')
         try {
@@ -280,6 +417,10 @@ try {
             originalSeen = true
             assert.deepEqual(rows.slice(0, events.length), events)
             assert.equal(rows.filter((e) => e.type === 'user/message').length, 2)
+          } else if (header.isSeeded) {
+            branches++
+            assert.equal(rows.filter((e) => e.type === 'user/message').length, 1)
+            assert.equal(rows.filter((e) => e.type === 'turn/end').length, 1)
           } else {
             blanks++
             assert(!header.isSeeded)
@@ -299,11 +440,10 @@ try {
           await handle.close()
         }
       }
-      assert(originalSeen && blanks > 0)
+      assert(originalSeen && (secondFile || blanks > 0))
+      assert.equal(branches, secondFile ? 1 : 0)
     })
-    console.log(
-      'PASS: first user message / file + text / drained queue / cleared goal / empty destination / no send / source intact',
-    )
+    console.log('PASS: user message / attachment choices / no send / source intact')
   } else if (scenario) {
     await open(true)
     await page.getByText('Question 1', { exact: true }).first().waitFor()

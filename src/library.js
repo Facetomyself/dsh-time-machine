@@ -1,3 +1,4 @@
+import { descriptor } from './attachments.js'
 import { canEdit } from './history.js'
 // A local index, never a second conversation log. One entry per key avoids
 // overwriting changes from other tabs. The host remains authoritative for access.
@@ -191,7 +192,7 @@ export function readAudit(data, id) {
 
 export async function editableText(api, id, point, signal) {
   const draft = await readDraft(api, id, point, signal)
-  if (draft.omitted) throw Error()
+  if (draft.files.length) throw Error()
   return draft.text
 }
 
@@ -224,25 +225,18 @@ export async function readDraft(api, id, point, signal) {
           !Array.isArray(messages[0])
         )
           throw Error()
-        // Only explicit, typed attachment references may be omitted. Do not
-        // return any filenames, paths, data or attachment identifiers.
         const parts = messages[0].filter((b) => b?.type === 'text')
-        const omitted = messages[0].filter(
-          (b) =>
-            ['file', 'image'].includes(b?.type) &&
-            typeof b.attachment?.attachmentId === 'string' &&
-            b.attachment.attachmentId.length > 0,
-        ).length
-        if (parts.length !== 1 || parts.length + omitted !== messages[0].length) throw Error()
-        const text = parts[0].text
+        const files = messages[0].filter((b) => b?.type !== 'text').map(descriptor)
+        if (parts.length > 1 || (!parts.length && !files.length)) throw Error()
+        const text = parts.length ? parts[0].text : ''
         if (
           typeof text !== 'string' ||
-          !text.trim() ||
+          (!text.trim() && !files.length) ||
           text.length > 65536 ||
           text.trim().slice(0, 240) !== point.text
         )
           throw Error()
-        return { text, omitted }
+        return { text, files }
       }
     }
     if (!r.value.hasMore) break

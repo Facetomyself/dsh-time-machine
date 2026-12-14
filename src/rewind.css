@@ -340,3 +340,54 @@ dialog.tmr-dialog {
   white-space: normal;
   text-align: start;
 }
+
+.tmr-files {
+  border: 1px solid var(--rw-line);
+  border-radius: 12px;
+  padding: 12px 16px;
+  min-width: 0;
+}
+.tmr-files label,
+.tmr-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tmr-files label {
+  font-weight: 550;
+  cursor: pointer;
+}
+.tmr-files input {
+  appearance: auto;
+  accent-color: var(--rw-accent);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.tmr-files ul {
+  max-height: 148px;
+  overflow: auto;
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+.tmr-files li,
+.tmr-files p {
+  color: var(--rw-label);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 4px 0;
+}
+.tmr-files li bdi {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1;
+}
+.tmr-files li svg,
+.tmr-files li span {
+  flex: none;
+}
+.tmr-files li span {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}

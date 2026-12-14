@@ -11,7 +11,7 @@ function example({ queue = true, goal = true, file = true } = {}) {
   if (file)
     log[1].data.content.unshift({
       type: 'file',
-      attachment: { name: 'sample.md', attachmentId: 'x', bytes: 5 },
+      attachment: { name: 'sample.md', attachmentId: 'sha256:' + 'a'.repeat(64), bytes: 5 },
     })
   if (queue) {
     log[2] = {
@@ -53,7 +53,7 @@ for (const [label, options] of [
     const plan = await first()
     assert.equal(plan.source.point, undefined)
     assert.equal(plan.draft, original[1].data.content.at(-1).text)
-    assert.equal(plan.omitted ?? 0, options.file === false ? 0 : 1)
+    assert.equal(plan.files.length, options.file === false ? 0 : 1)
     assert.deepEqual(calls, [])
     const result = await startEmpty(s, plan, signal)
     assert.deepEqual(result, { child: 'fresh', verified: true })
@@ -94,7 +94,7 @@ test('unsupported input is never silently dropped', async () => {
   ]) {
     const f = example()
     f.journal.a[1].data.content = content
-    await assert.rejects(f.first(), /textOnly/)
+    await assert.rejects(f.first(), /textOnly|attachmentInvalid/)
     assert.deepEqual(f.calls, [])
   }
 })
@@ -112,7 +112,7 @@ test('the draft can be farther back than one history page', async () => {
   )
   raw.forEach((e, i) => (e.seq = i))
   const plan = await f.first()
-  assert.equal(plan.omitted, 1)
+  assert.equal(plan.files.length, 1)
   assert.equal(plan.draft, raw[1].data.content[1].text)
   assert.equal(plan.anchor.pending, 1)
   assert.equal(plan.source.log.pending, 0)
