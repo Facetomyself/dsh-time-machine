@@ -139,6 +139,64 @@ export function branch(s, source, signal) {
   })
 }
 
+// The first prompt has no previous completed turn. Ask the host for a new
+// empty session, never for a negative fork boundary or an existing blank id.
+export function startEmpty(s, plan, signal) {
+  const { source, anchor } = plan
+  return locked(source.id, async () => {
+    if (!plan.before || source.point || source.log.turns[0] !== anchor || source.log.goalSeq >= 0)
+      throw new Problem('boundary')
+    await preflight(s, { ...source, point: anchor }, signal)
+    const known = new Set(s.sessions.list.getSnapshot().ids)
+    let child
+    try {
+      child = await s.sessions.create({ workspaceId: source.owner })
+    } catch {
+      throw new Problem('uncertain')
+    }
+    if (!child || known.has(child)) throw new Problem('uncertain')
+    const result = { child, verified: false }
+    try {
+      await s.sessions.refresh()
+      const blank = () => {
+        const { row, group, issue, archived } = membership(s, child)
+        return (
+          issue === 'unsupported' &&
+          row?.blank === true &&
+          !row.origin &&
+          (!row.formatStatus || row.formatStatus === 'current') &&
+          row.running === false &&
+          !archived &&
+          group?.workspaceId === source.owner &&
+          row.cwd === source.cwd &&
+          group.path === source.cwd
+        )
+      }
+      const deadline = Date.now() + 4000
+      while (!blank() && Date.now() < deadline) {
+        signal.throwIfAborted()
+        await new Promise((r) => setTimeout(r, 80))
+      }
+      if (!blank()) return result
+      const log = await history(s.api, child, signal)
+      if (
+        log.open ||
+        log.turns.length ||
+        log.pending ||
+        log.goalSeq >= 0 ||
+        log.jobs ||
+        log.tasks ||
+        log.approvals
+      )
+        return result
+      await idle(s, child, log.cursor, signal)
+      return { ...result, verified: blank() }
+    } catch {
+      return result
+    }
+  })
+}
+
 export function archiveSource(s, source, receipt, signal) {
   return locked(source.id, async () => {
     if (!receipt.verified || receipt.child === source.id || !receipt.child)

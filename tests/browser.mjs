@@ -68,7 +68,7 @@ async function boot() {
     }, no)
   })
 }
-async function open() {
+async function open(inline = false) {
   const url = await boot()
   page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1366, height: 850 } })
   page.setDefaultTimeout(10000)
@@ -89,6 +89,7 @@ async function open() {
     .catch(() => {})
   const item = page.getByText(/^(?:Time Machine demo|Branch demo|未命名|Untitled)$/).first()
   await item.click()
+  if (inline) return
   await page.getByText('时光机', { exact: true }).first().click()
   await page.locator('.tm-view nav button').first().waitFor()
 }
@@ -210,209 +211,316 @@ try {
   assert.equal(audit.ok, true)
   assert.equal(audit.turns, 2)
   browser = await chromium.launch({ executablePath: exe, headless: true, chromiumSandbox: true })
-  await open()
-  const panel = page.locator('.tm-view')
-  assert.equal(await panel.locator('nav button').count(), 2)
-  const filter = panel.getByRole('searchbox')
-  await filter.fill('no_such_question')
-  await panel.getByText('清空搜索', { exact: true }).click()
-  await panel.getByText('第 1 轮', { exact: true }).click()
-  const click = (name) => panel.getByRole('button', { name, exact: true }).click()
-  const shot = async (name) => {
-    if (process.env.TM_SCREENSHOT === '1') await panel.screenshot({ path: `assets/${name}.png` })
-  }
-  await click('编辑为草稿')
-  await page.waitForFunction(
-    () => document.querySelector('.tm-draft[open] textarea')?.value === 'Question 1',
-  )
-  assert.equal(await panel.getByLabel('用户消息草稿').inputValue(), 'Question 1')
-  await panel.getByLabel('用户消息草稿').fill('Not sent')
-  await click('关闭并丢弃')
-  await panel.getByLabel('本轮书签').fill('Milestone')
-  await click('添加书签')
-  await shot('timeline')
-  await click('进度与书签')
-  await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).click()
-  await panel.getByText('第 1 轮结束后', { exact: true }).waitFor()
-  await click('文件检查点')
-  await panel.locator('textarea').fill('src/main.js')
-  assert(
-    (await panel.locator('.tm-command code').textContent()).includes('--turn 1 -- src/main.js'),
-  )
-  const local = (...args) =>
-    JSON.parse(
-      execFileSync(process.execPath, [join(installed, 'bin/snapshots.mjs'), ...args], {
-        cwd,
-        env: { HOME: temp, PATH: process.env.PATH },
-        encoding: 'utf8',
-      }),
+  if (process.env.TM_INLINE === '1') {
+    await open(true)
+    const user = page.locator('[data-tmr=user]'),
+      reply = page.locator('[data-tmr=assistant]')
+    await page.getByText('Question 2', { exact: true }).first().waitFor()
+    console.log('chat buttons:', await user.count(), await reply.count())
+    const modal = page.locator('.tmr-dialog[open]')
+    await page.getByText('Answer 1', { exact: true }).first().hover()
+    await reply.first().focus()
+    await page.keyboard.press('Enter')
+    await modal.getByRole('button', { name: '回溯并继续' }).waitFor()
+    assert((await modal.innerText()).includes('后续 1 轮'))
+    assert(await modal.evaluate((e) => e.querySelector('[data-cancel]') === document.activeElement))
+    await page.keyboard.press('Escape')
+    await modal.waitFor({ state: 'detached' })
+    await page.getByText('Question 2', { exact: true }).first().hover()
+    await user.nth(1).hover()
+    if (process.env.TM_SCREENSHOT === '1') {
+      await page.waitForFunction(
+        () =>
+          Number(
+            getComputedStyle(document.querySelectorAll('[data-tmr=user] .tmr-tip')[1]).opacity,
+          ) === 1,
+      )
+      const rect = await user.nth(1).boundingBox()
+      assert(rect)
+      await page.screenshot({
+        path: 'assets/inline.png',
+        clip: {
+          x: Math.max(0, rect.x - 420),
+          y: Math.max(0, rect.y - 128),
+          width: 500,
+          height: 184,
+        },
+      })
+    }
+    await user.nth(1).click()
+    await modal.getByRole('button', { name: '回溯并编辑' }).waitFor()
+    assert((await modal.innerText()).includes('Question 2'))
+    const colors = await modal.evaluate((e) => [
+      getComputedStyle(e).color,
+      getComputedStyle(e).backgroundColor,
+      getComputedStyle(e.querySelector('.tmr-primary')).backgroundColor,
+    ])
+    console.log('dialog foreground, background, CTA', colors)
+    assert.notEqual(colors[0], colors[1])
+    assert.notEqual(colors[1], colors[2])
+    if (process.env.TM_SCREENSHOT === '1')
+      await modal.screenshot({ path: 'assets/rewind.png', animations: 'disabled' })
+    await page.setViewportSize({ width: 390, height: 812 })
+    assert(
+      await modal.evaluate(
+        (e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().left >= 0,
+      ),
     )
-  await mkdir(join(cwd, 'src'))
-  const files = ['src/main.js', 'app.js']
-  for (const path of files) await writeFile(join(cwd, path), 'before\n')
-  const saved = local('save', '--session', source, '--turn', '1', '--', ...files)
-  for (const path of files) await writeFile(join(cwd, path), 'after\n')
-  const receipt = local('diff', saved.id)
-  await panel
-    .locator('.tm-files input[type=file]')
-    .setInputFiles({
+    await page.setViewportSize({ width: 1366, height: 850 })
+    await modal.getByRole('button', { name: '回溯并编辑' }).click()
+    await page.locator('button.tmr-back').first().waitFor()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[contenteditable=true],textarea')].some(
+        (e) => (e.value || e.innerText || '').trim() === 'Question 2',
+      ),
+    )
+    await page.locator('button.tmr-back').first().click()
+    await user.nth(1).waitFor()
+    await page.getByText('Answer 1', { exact: true }).first().hover()
+    await reply.first().click()
+    await modal.getByRole('button', { name: '回溯并继续' }).click()
+    await page.locator('button.tmr-back').first().waitFor()
+    await page.getByText('Answer 1', { exact: true }).first().waitFor()
+    assert.equal(await user.count(), 1)
+    await page.locator('button.tmr-back').first().click()
+    await user.nth(1).waitFor()
+    await page.getByText('Question 1', { exact: true }).first().hover()
+    await user.first().click()
+    await modal.getByRole('button', { name: '回溯并编辑' }).click()
+    await page.locator('button.tmr-back').first().waitFor()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[contenteditable=true],textarea')].some(
+        (e) => (e.value || e.innerText || '').trim() === 'Question 1',
+      ),
+    )
+    await browser.close()
+    browser = null
+    await stop()
+    await withStore(host, root, async (db) => {
+      const ids = (await db.list()).map((r) => r.header.id)
+      const counts = []
+      for (const id of ids) {
+        const h = await db.open(id, 'read')
+        try {
+          const rows = (await h.read()).events
+          const n = rows.filter((e) => e.type === 'user/message').length
+          counts.push(n)
+          if (id === source) assert.equal(n, 2)
+          if (n === 1)
+            assert.equal(
+              rows.filter((e) => e.type === 'session/end-seed' && e.data.inherited).length,
+              1,
+            )
+        } finally {
+          await h.close()
+        }
+      }
+      console.log('message counts', counts)
+      assert.deepEqual(counts.filter(Boolean).sort(), [1, 1, 2])
+    })
+    console.log('PASS: both inline anchors, cancel, draft, return and cold reads')
+  } else {
+    await open()
+    const panel = page.locator('.tm-view')
+    assert.equal(await panel.locator('nav button').count(), 2)
+    const filter = panel.getByRole('searchbox')
+    await filter.fill('no_such_question')
+    await panel.getByText('清空搜索', { exact: true }).click()
+    await panel.getByText('第 1 轮', { exact: true }).click()
+    const click = (name) => panel.getByRole('button', { name, exact: true }).click()
+    const shot = async (name) => {
+      if (process.env.TM_SCREENSHOT === '1') await panel.screenshot({ path: `assets/${name}.png` })
+    }
+    await click('编辑为草稿')
+    await page.waitForFunction(
+      () => document.querySelector('.tm-draft[open] textarea')?.value === 'Question 1',
+    )
+    assert.equal(await panel.getByLabel('用户消息草稿').inputValue(), 'Question 1')
+    await panel.getByLabel('用户消息草稿').fill('Not sent')
+    await click('关闭并丢弃')
+    await panel.getByLabel('本轮书签').fill('Milestone')
+    await click('添加书签')
+    await shot('timeline')
+    await click('进度与书签')
+    await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).click()
+    await panel.getByText('第 1 轮结束后', { exact: true }).waitFor()
+    await click('文件检查点')
+    await panel.locator('textarea').fill('src/main.js')
+    assert(
+      (await panel.locator('.tm-command code').textContent()).includes('--turn 1 -- src/main.js'),
+    )
+    const local = (...args) =>
+      JSON.parse(
+        execFileSync(process.execPath, [join(installed, 'bin/snapshots.mjs'), ...args], {
+          cwd,
+          env: { HOME: temp, PATH: process.env.PATH },
+          encoding: 'utf8',
+        }),
+      )
+    await mkdir(join(cwd, 'src'))
+    const files = ['src/main.js', 'app.js']
+    for (const path of files) await writeFile(join(cwd, path), 'before\n')
+    const saved = local('save', '--session', source, '--turn', '1', '--', ...files)
+    for (const path of files) await writeFile(join(cwd, path), 'after\n')
+    const receipt = local('diff', saved.id)
+    await panel.locator('.tm-files input[type=file]').setInputFiles({
       name: 'diff.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(receipt)),
     })
-  await panel.locator('.tm-file').first().waitFor()
-  await panel.getByLabel(/已核对差异/).check()
-  assert((await panel.innerText()).includes('dsh-time-snapshot restore'))
-  await panel.locator('.tm-file input').last().uncheck()
-  assert(!(await panel.innerText()).includes('dsh-time-snapshot restore'))
-  await shot('files')
-  const only = local('diff', saved.id, '--', files[1])
-  await panel
-    .locator('.tm-files input[type=file]')
-    .setInputFiles({
+    await panel.locator('.tm-file').first().waitFor()
+    await panel.getByLabel(/已核对差异/).check()
+    assert((await panel.innerText()).includes('dsh-time-snapshot restore'))
+    await panel.locator('.tm-file input').last().uncheck()
+    assert(!(await panel.innerText()).includes('dsh-time-snapshot restore'))
+    await shot('files')
+    const only = local('diff', saved.id, '--', files[1])
+    await panel.locator('.tm-files input[type=file]').setInputFiles({
       name: 'one.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(only)),
     })
-  await page.waitForFunction(() => document.querySelectorAll('.tm-file').length === 1)
-  await panel.getByLabel(/已核对差异/).check()
-  const expected = `dsh-time-snapshot restore ${saved.id} --expect ${only.preview} -- ${files[1]}`
-  assert.equal(
-    await panel.locator('.tm-command code').filter({ hasText: 'snapshot restore' }).textContent(),
-    expected,
-  )
-  const restored = local('restore', saved.id, '--expect', only.preview, '--', files[1])
-  assert.deepEqual(restored.restored, [files[1]])
-  assert.equal(await readFile(join(cwd, files[1]), 'utf8'), 'before\n')
-  assert.equal(await readFile(join(cwd, files[0]), 'utf8'), 'after\n')
-  await click('会话中心')
-  await panel.getByText('备份与恢复诊断', { exact: true }).click()
-  await panel
-    .locator('.tm-inspect input[type=file]')
-    .setInputFiles({
+    await page.waitForFunction(() => document.querySelectorAll('.tm-file').length === 1)
+    await panel.getByLabel(/已核对差异/).check()
+    const expected = `dsh-time-snapshot restore ${saved.id} --expect ${only.preview} -- ${files[1]}`
+    assert.equal(
+      await panel.locator('.tm-command code').filter({ hasText: 'snapshot restore' }).textContent(),
+      expected,
+    )
+    const restored = local('restore', saved.id, '--expect', only.preview, '--', files[1])
+    assert.deepEqual(restored.restored, [files[1]])
+    assert.equal(await readFile(join(cwd, files[1]), 'utf8'), 'before\n')
+    assert.equal(await readFile(join(cwd, files[0]), 'utf8'), 'after\n')
+    await click('会话中心')
+    await panel.getByText('备份与恢复诊断', { exact: true }).click()
+    await panel.locator('.tm-inspect input[type=file]').setInputFiles({
       name: 'audit.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(audit)),
     })
-  await panel.getByText(/本地回执（未认证）：通过/).waitFor()
-  const download = page.waitForEvent('download')
-  await click('导出诊断摘要')
-  const file = await download
-  const report = JSON.parse(await readFile(await file.path(), 'utf8'))
-  assert.equal(report.sessionId, source)
-  assert.equal(report.offlineReceipt.sha256, digest)
-  assert(!JSON.stringify(report).includes('Question 1'))
-  await shot('center')
-  await click('时间线')
-  await panel.getByText('从此处创建分支', { exact: true }).click()
-  await panel.getByText('取消', { exact: true }).click()
-  await page.setViewportSize({ width: 412, height: 820 })
-  assert(await panel.evaluate((e) => e.scrollWidth <= e.clientWidth + 1))
-  await page.setViewportSize({ width: 1366, height: 850 })
-  await panel.getByText('从此处创建分支', { exact: true }).click()
-  await panel.getByText('确认创建', { exact: true }).click()
-  await panel.getByText('已核对分支历史与工作区', { exact: true }).waitFor()
-  const child = await panel.locator('code').textContent()
-  assert(child && child !== source)
-  console.log('verified branch')
-  await click('版本树')
-  const tree = panel.locator('.tmv-tree')
-  assert.equal(await tree.locator('li').count(), 2)
-  await click('对比回合')
-  await panel
-    .locator('.tmv-result')
-    .getByText(/差异 1 轮/)
-    .waitFor()
-  await shot('versions')
-  await click('重命名')
-  await panel.getByLabel('分支名称').fill('Branch demo')
-  await click('保存名称')
-  await tree.getByText('Branch demo', { exact: true }).waitFor()
-  await click('时间线')
-  await click('打开分支')
-  if (!(await page.locator('.tm-view').isVisible()))
-    await page.getByText('时光机', { exact: true }).first().click()
-  await page.waitForFunction(() =>
-    document.querySelector('.tm-view header')?.innerText.includes('1 个闭合回合'),
-  )
-  await click('进度与书签')
-  await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).click()
-  if (!(await page.locator('.tm-view').isVisible()))
-    await page.getByText('时光机', { exact: true }).first().click()
-  await page.waitForFunction(() =>
-    document.querySelector('.tm-view header')?.innerText.includes('2 个闭合回合'),
-  )
-  await panel.getByText('第 1 轮结束后', { exact: true }).waitFor()
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  if (!(await page.locator('.tm-view').isVisible()))
-    await page.getByText('时光机', { exact: true }).first().click()
-  await click('版本树')
-  await panel.locator('.tmv-tree li').nth(1).waitFor()
-  await click('进度与书签')
-  await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).waitFor()
-  await click('会话中心')
-  await panel.getByRole('searchbox').fill(source)
-  await panel.locator('.tm-center nav button').first().click()
-  await click('归档会话…')
-  await panel.getByText('确认归档', { exact: true }).click()
-  await page.waitForFunction(
-    () =>
-      !document.querySelector('.tm-view') ||
-      document.querySelector('.tm-view').innerText.includes('已归档'),
-  )
-  if (await panel.getByText('打开分支', { exact: true }).isVisible())
-    await panel.getByText('打开分支', { exact: true }).click()
-  await page.close()
-  await stop()
-  const state = JSON.parse(await readFile(join(temp, 'storages', 'workspace.json'), 'utf8'))
-  assert(
-    state.global.archivedSessionIds.includes(source) &&
-      !state.global.archivedSessionIds.includes(child),
-  )
-  assert(
-    Object.values(state.tables.workspaces).some(
-      (w) => w.path === cwd && [source, child].every((id) => w.sessionIds.includes(id)),
-    ),
-  )
-  console.log('verified archive; reopening')
-  await open()
-  assert.equal(await page.locator('.tm-view nav button').count(), 1)
-  assert.equal(await page.locator('.tm-view .tm-snippet').textContent(), 'Question 1')
-  assert((await page.locator('.tm-view header').innerText()).includes('Example'))
-  await page.locator('.tm-view').getByRole('button', { name: '会话中心', exact: true }).click()
-  await page.locator('.tm-view').getByRole('button', { name: '归档', exact: true }).click()
-  await page.locator('.tm-center nav button').first().click()
-  await page.getByRole('button', { name: '恢复归档…', exact: true }).click()
-  await page.getByRole('button', { name: '确认恢复', exact: true }).click()
-  await page.locator('.tm-center').getByRole('button', { name: '归档会话…', exact: true }).waitFor()
-  await browser.close()
-  browser = null
-  await stop()
-  assert(
-    !JSON.parse(
-      await readFile(join(temp, 'storages', 'workspace.json'), 'utf8'),
-    ).global.archivedSessionIds.includes(source),
-  )
-  await withStore(host, root, async (db) => {
-    const all = await db.list()
-    assert(all.some((x) => x.header.id === child))
-    for (const [id, n] of [
-      [source, 2],
-      [child, 1],
-    ]) {
-      const h = await db.open(id, 'read')
-      try {
-        const rows = (await h.read()).events
-        assert.equal(rows.filter((e) => e.type === 'turn/end').length, n)
-        assert.equal(rows.filter((e) => e.type === 'user/message').length, n)
-      } finally {
-        await h.close()
+    await panel.getByText(/本地回执（未认证）：通过/).waitFor()
+    const download = page.waitForEvent('download')
+    await click('导出诊断摘要')
+    const file = await download
+    const report = JSON.parse(await readFile(await file.path(), 'utf8'))
+    assert.equal(report.sessionId, source)
+    assert.equal(report.offlineReceipt.sha256, digest)
+    assert(!JSON.stringify(report).includes('Question 1'))
+    await shot('center')
+    await click('时间线')
+    await panel.getByText('从此处创建分支', { exact: true }).click()
+    await panel.getByText('取消', { exact: true }).click()
+    await page.setViewportSize({ width: 412, height: 820 })
+    assert(await panel.evaluate((e) => e.scrollWidth <= e.clientWidth + 1))
+    await page.setViewportSize({ width: 1366, height: 850 })
+    await panel.getByText('从此处创建分支', { exact: true }).click()
+    await panel.getByText('确认创建', { exact: true }).click()
+    await panel.getByText('已核对分支历史与工作区', { exact: true }).waitFor()
+    const child = await panel.locator('code').textContent()
+    assert(child && child !== source)
+    console.log('verified branch')
+    await click('版本树')
+    const tree = panel.locator('.tmv-tree')
+    assert.equal(await tree.locator('li').count(), 2)
+    await click('对比回合')
+    await panel
+      .locator('.tmv-result')
+      .getByText(/差异 1 轮/)
+      .waitFor()
+    await shot('versions')
+    await click('重命名')
+    await panel.getByLabel('分支名称').fill('Branch demo')
+    await click('保存名称')
+    await tree.getByText('Branch demo', { exact: true }).waitFor()
+    await click('时间线')
+    await click('打开分支')
+    if (!(await page.locator('.tm-view').isVisible()))
+      await page.getByText('时光机', { exact: true }).first().click()
+    await page.waitForFunction(() =>
+      document.querySelector('.tm-view header')?.innerText.includes('1 个闭合回合'),
+    )
+    await click('进度与书签')
+    await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).click()
+    if (!(await page.locator('.tm-view').isVisible()))
+      await page.getByText('时光机', { exact: true }).first().click()
+    await page.waitForFunction(() =>
+      document.querySelector('.tm-view header')?.innerText.includes('2 个闭合回合'),
+    )
+    await panel.getByText('第 1 轮结束后', { exact: true }).waitFor()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    if (!(await page.locator('.tm-view').isVisible()))
+      await page.getByText('时光机', { exact: true }).first().click()
+    await click('版本树')
+    await panel.locator('.tmv-tree li').nth(1).waitFor()
+    await click('进度与书签')
+    await panel.locator('.tm-progress button').filter({ hasText: 'Milestone' }).waitFor()
+    await click('会话中心')
+    await panel.getByRole('searchbox').fill(source)
+    await panel.locator('.tm-center nav button').first().click()
+    await click('归档会话…')
+    await panel.getByText('确认归档', { exact: true }).click()
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('.tm-view') ||
+        document.querySelector('.tm-view').innerText.includes('已归档'),
+    )
+    if (await panel.getByText('打开分支', { exact: true }).isVisible())
+      await panel.getByText('打开分支', { exact: true }).click()
+    await page.close()
+    await stop()
+    const state = JSON.parse(await readFile(join(temp, 'storages', 'workspace.json'), 'utf8'))
+    assert(
+      state.global.archivedSessionIds.includes(source) &&
+        !state.global.archivedSessionIds.includes(child),
+    )
+    assert(
+      Object.values(state.tables.workspaces).some(
+        (w) => w.path === cwd && [source, child].every((id) => w.sessionIds.includes(id)),
+      ),
+    )
+    console.log('verified archive; reopening')
+    await open()
+    assert.equal(await page.locator('.tm-view nav button').count(), 1)
+    assert.equal(await page.locator('.tm-view .tm-snippet').textContent(), 'Question 1')
+    assert((await page.locator('.tm-view header').innerText()).includes('Example'))
+    await page.locator('.tm-view').getByRole('button', { name: '会话中心', exact: true }).click()
+    await page.locator('.tm-view').getByRole('button', { name: '归档', exact: true }).click()
+    await page.locator('.tm-center nav button').first().click()
+    await page.getByRole('button', { name: '恢复归档…', exact: true }).click()
+    await page.getByRole('button', { name: '确认恢复', exact: true }).click()
+    await page
+      .locator('.tm-center')
+      .getByRole('button', { name: '归档会话…', exact: true })
+      .waitFor()
+    await browser.close()
+    browser = null
+    await stop()
+    assert(
+      !JSON.parse(
+        await readFile(join(temp, 'storages', 'workspace.json'), 'utf8'),
+      ).global.archivedSessionIds.includes(source),
+    )
+    await withStore(host, root, async (db) => {
+      const all = await db.list()
+      assert(all.some((x) => x.header.id === child))
+      for (const [id, n] of [
+        [source, 2],
+        [child, 1],
+      ]) {
+        const h = await db.open(id, 'read')
+        try {
+          const rows = (await h.read()).events
+          assert.equal(rows.filter((e) => e.type === 'turn/end').length, n)
+          assert.equal(rows.filter((e) => e.type === 'user/message').length, n)
+        } finally {
+          await h.close()
+        }
       }
-    }
-  })
-  console.log(
-    'PASS: real DSH tab, two turns, cancel, narrow layout, fork, group, archive, restart and cold read',
-  )
+    })
+    console.log(
+      'PASS: real DSH tab, two turns, cancel, narrow layout, fork, group, archive, restart and cold read',
+    )
+  }
 } catch (e) {
   console.error(redact(e.message))
   if (page && !page.isClosed())

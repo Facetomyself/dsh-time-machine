@@ -6,6 +6,7 @@ import { createLibrary, checkpointPoints } from './library.js'
 import { Center, Bookmark } from './Center.jsx'
 import { Versions } from './Versions.jsx'
 import { Draft } from './Draft.jsx'
+import { registerRewind } from './Rewind.jsx'
 import { Files } from './Files.jsx'
 
 export const inject = [
@@ -442,6 +443,7 @@ export function apply(ctx) {
     ui: ctx.get('uiWorkspace'),
     api: ctx.get('remote').session,
   }
+  registerRewind(ctx, s, messages)
   ctx.slots.inject('conversation.view', () =>
     ctx.slots.register(
       {

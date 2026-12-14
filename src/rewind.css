@@ -1,0 +1,332 @@
+:is(.tmr-dialog, .tmr-backwrap, .tmr-icon) {
+  --rw-bg: var(--dsw-alias-bg-base, Canvas);
+  --rw-ink: var(--dsw-alias-label-primary, CanvasText);
+  --rw-label: var(--dsw-alias-label-secondary, color-mix(in srgb, var(--rw-ink) 72%, transparent));
+  --rw-line: color-mix(in srgb, var(--rw-ink) 12%, transparent);
+  --rw-hover: color-mix(in srgb, var(--rw-ink) 7%, transparent);
+  --rw-accent: var(--dsw-alias-brand-primary, #4267d7);
+  --rw-ease: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --rw-corner: 8px;
+  --rw-space: 4px;
+  font-variant-numeric: tabular-nums;
+}
+:is(button.tmr-icon, button.tmr-back, .tmr-dialog button) {
+  appearance: none;
+  box-sizing: border-box;
+  color: var(--rw-label);
+  background: transparent;
+  border: 1px solid transparent;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 4px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  font-weight: 500;
+  border-radius: var(--rw-corner);
+  transition:
+    color var(--rw-ease),
+    background var(--rw-ease),
+    transform var(--rw-ease);
+}
+button.tmr-icon,
+.tmr-dialog button.tmr-icon {
+  inline-size: 28px;
+  block-size: 28px;
+  position: relative;
+}
+:is(button.tmr-icon, button.tmr-back, .tmr-dialog button):hover:not(:disabled) {
+  background: var(--rw-hover);
+  color: var(--rw-ink);
+}
+:is(button.tmr-icon, button.tmr-back, .tmr-dialog button):focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 2px;
+}
+:is(button.tmr-icon, button.tmr-back, .tmr-dialog button):active:not(:disabled) {
+  transform: scale(0.97);
+}
+.tmr-dialog button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.tmr-action svg {
+  transition: transform var(--rw-ease);
+}
+.tmr-action:hover svg {
+  transform: rotate(-18deg);
+}
+.tmr-tip {
+  position: absolute;
+  inset-block-end: calc(100% + 4px);
+  inset-inline-start: 50%;
+  transform: translate(-50%, 4px);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 30;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--rw-ink);
+  color: var(--rw-bg);
+  transition:
+    opacity var(--rw-ease),
+    transform var(--rw-ease);
+}
+[data-tmr='user'] .tmr-tip {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  transform: translate(0, 4px);
+}
+.tmr-action:is(:hover, :focus-visible) .tmr-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition-delay: 240ms;
+}
+.tmr-action[data-tmr='user']:is(:hover, :focus-visible) .tmr-tip {
+  transform: translate(0, 0);
+}
+.tmr-backwrap {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+button.tmr-back {
+  padding: 4px 8px;
+  background: var(--rw-hover);
+  gap: 4px;
+  white-space: nowrap;
+}
+.tmr-note {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  background: var(--rw-bg);
+  color: var(--rw-ink);
+  border: 1px solid var(--rw-line);
+  border-radius: 8px;
+  min-width: 180px;
+  padding: 12px;
+  z-index: 40;
+}
+dialog.tmr-dialog {
+  position: fixed;
+  box-sizing: border-box;
+  inset: 38.2% auto auto 50%;
+  transform: translate(-50%, -38.2%);
+  margin: 0;
+  inline-size: min(424px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: 88dvh;
+  overflow: auto;
+  text-align: start;
+  white-space: normal;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  letter-spacing: normal;
+  color: var(--rw-ink);
+  background: var(--rw-bg);
+  border: 1px solid var(--rw-line);
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow:
+    0 24px 72px -16px rgb(12 20 40 / 28%),
+    0 4px 16px rgb(12 20 40 / 7%);
+}
+.tmr-dialog[open] {
+  animation: tmr-in 0.18s ease-out;
+}
+.tmr-dialog::backdrop {
+  background: rgb(12 20 36 / 30%);
+  backdrop-filter: blur(3px);
+}
+.tmr-heading,
+.tmr-caption,
+.tmr-info,
+.tmr-dialog footer,
+.tmr-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tmr-heading h2 {
+  font: inherit;
+  font-size: 17px;
+  line-height: 1.5;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  flex: 1;
+  text-wrap: balance;
+  margin: 0;
+}
+.tmr-emblem {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  color: var(--rw-accent);
+  background: color-mix(in srgb, var(--rw-accent) 11%, transparent);
+}
+.tmr-context {
+  margin-block: 16px 20px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--rw-ink) 4%, transparent);
+  border-radius: 12px;
+}
+.tmr-caption {
+  font-size: 12px;
+  color: var(--rw-label);
+  justify-content: space-between;
+  margin-block-end: 4px;
+}
+.tmr-caption b {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.tmr-caption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tmr-excerpt {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tmr-info {
+  align-items: start;
+  margin-block: 16px;
+  gap: 12px;
+}
+.tmr-info > svg {
+  color: var(--rw-label);
+  flex: none;
+  margin-block-start: 2px;
+}
+.tmr-dialog strong {
+  font-weight: 550;
+}
+.tmr-info p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--rw-label);
+}
+.tmr-dialog footer {
+  margin-block-start: 20px;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tmr-dialog footer button {
+  padding: 8px 16px;
+  border-color: var(--rw-line);
+  color: var(--rw-ink);
+}
+.tmr-dialog footer .tmr-primary {
+  background: var(--rw-ink);
+  color: var(--rw-bg);
+  border-color: transparent;
+}
+.tmr-dialog footer .tmr-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rw-ink) 88%, var(--rw-bg));
+  color: var(--rw-bg);
+}
+.tmr-error {
+  padding-block: 16px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tmr-error code {
+  display: block;
+  user-select: all;
+  margin-block-start: 8px;
+}
+.tmr-dialog i {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  animation: tmr-spin 0.8s linear infinite;
+}
+@keyframes tmr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes tmr-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -36%) scale(0.985);
+  }
+}
+@media (max-width: 600px) {
+  button.tmr-back span {
+    display: none;
+  }
+  .tmr-dialog footer button {
+    flex: auto;
+  }
+  button.tmr-action {
+    width: 36px;
+    height: 36px;
+  }
+  .tmr-dialog .tmr-heading h2 {
+    font-size: 16px;
+  }
+}
+@media (hover: none) {
+  [data-clock]:has(> button.tmr-action) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .tmr-tip {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tmr-dialog[open],
+  .tmr-dialog i,
+  .tmr-action,
+  .tmr-tip,
+  .tmr-action svg,
+  .tmr-dialog button {
+    animation: none;
+    transition: none;
+  }
+}
+
+.tmr-float {
+  position: fixed;
+  inset-inline-end: 20px;
+  inset-block-start: 64px;
+  z-index: 12;
+  background: var(--dsw-alias-bg-base, Canvas);
+  border-radius: 8px;
+}
+
+[data-clock]:has(.tmr-action:focus-visible) {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  [data-clock]:has(.tmr-action) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+}

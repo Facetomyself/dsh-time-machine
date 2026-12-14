@@ -10,7 +10,7 @@ await build({
   target: 'es2022',
   charset: 'utf8',
   loader: { '.css': 'text' },
-  external: ['react'],
+  external: ['react', 'react-dom'],
   legalComments: 'none',
   banner: {
     js: `window.__ModuleLoader__.load({id:${JSON.stringify(name)},factory:(require)=>{const module={exports:{}};const exports=module.exports;`,

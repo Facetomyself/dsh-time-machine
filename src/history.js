@@ -31,8 +31,16 @@ function summarize(e) {
               .trim()
               .slice(0, 240)
           : ''
-      return { ...item, human, text }
+      return {
+        ...item,
+        human,
+        text,
+        rpc: human && !d.source.principal ? d.source.rpcId : undefined,
+        foreign: !!d.source?.principal,
+      }
     }
+    case 'assistant/message':
+      return { ...item, messageId: d.message?.id }
     case 'goal/change':
       return { ...item, phase: d.operation === 'clear' ? 'none' : (d.goal?.phase ?? 'unknown') }
     case 'agent/inbox/spliced':
@@ -89,10 +97,18 @@ function fold(events, id) {
         current = { turn: e.turn, start: i, time: e.time, human: false, text: '', tools: 0 }
         break
       case 'user/message':
+        if (current && e.human) {
+          current.inputs = (current.inputs ?? 0) + 1
+          if (e.foreign) current.foreign = true
+        }
         if (current && e.human && !current.human) {
+          current.rpc = e.rpc
           current.human = true
           current.text = e.text
         }
+        break
+      case 'assistant/message':
+        if (current) current.reply = e.messageId
         break
       case 'tool/call':
         if (current) current.tools++

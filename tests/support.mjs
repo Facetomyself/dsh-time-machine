@@ -56,7 +56,7 @@ async function withStore({ Context, plugin }, root, run) {
 function appendTurn(session, llm, turn) {
   const step = 1
   const user = llm.createUserMessage({
-    source: { kind: 'user' },
+    source: { kind: 'user', rpcId: `fixture-${turn}` },
     content: [{ type: 'text', text: `Question ${turn}` }],
   })
   const block = { type: 'text', text: `Answer ${turn}` }
